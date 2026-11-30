@@ -23,7 +23,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from simple_history.admin import SimpleHistoryAdmin
 
-from webcaf.webcaf.forms.organisation import OrganisationAdminForm
+from webcaf.webcaf.forms.organisation import ConcurrentOrganisationAdminForm, OrganisationAdminForm
 from webcaf.webcaf.models import (
     AllowedEmailDomain,
     Assessment,
@@ -375,7 +375,7 @@ class OrganisationEmailDomainAdmin(SimpleHistoryAdmin):
 @admin.register(Organisation)
 class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: ignore
     model = Organisation
-    form = OrganisationAdminForm
+    form = ConcurrentOrganisationAdminForm
     search_fields = ["name", "systems__name", "gss_code"]
     list_display = ["name", "id", "gss_code", "council_subtype"]
     readonly_fields = ["council_subtype"]
@@ -384,8 +384,14 @@ class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: 
     @transaction.atomic
     def history_form_view(self, request, object_id, version_id, extra_context=None):
         # Unlike Django's change form, simple-history does not otherwise keep
-        # validation and save in one transaction, so its name lock would expire.
+        # validation and save in one transaction, so its locks would expire.
+        request.organisation_history_restore = True
         return super().history_form_view(request, object_id, version_id, extra_context)
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        form.revision_from_live = getattr(request, "organisation_history_restore", False)
+        return form
 
     def get_formset_kwargs(self, request, obj, inline, prefix):
         kwargs = super().get_formset_kwargs(request, obj, inline, prefix)
@@ -437,7 +443,9 @@ class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: 
                 issues = [ImportIssue(None, "File", "Choose a CSV file to upload.")]
             else:
                 try:
-                    result = import_organisations(upload, user=request.user, form_class=self.get_form(request))
+                    # Browser revisions/locks belong only to Admin edits. The importer
+                    # has already reserved the complete identity batch before validation.
+                    result = import_organisations(upload, user=request.user, form_class=OrganisationAdminForm)
                 except OrganisationImportError as error:
                     issues = error.issues
                     self.logger.warning("Council CSV import rejected; no changes saved")

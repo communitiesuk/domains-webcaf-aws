@@ -620,6 +620,42 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(AllowedEmailDomain.history.count(), 1)
         self.assertEqual(OrganisationEmailDomain.history.count(), 1)
 
+    def test_refresh_rejects_new_save_targets_written_outside_the_lock_protocol(self):
+        user = create_importer()
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        discovered, release = Event(), Event()
+
+        def pause_after_row_locks(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if 'FROM "webcaf_organisation"' in sql and "FOR UPDATE" in sql:
+                discovered.set()
+                if not release.wait(timeout=15):
+                    raise AssertionError("Import not released")
+            return result
+
+        def run():
+            with connection.execute_wrapper(pause_after_row_locks):
+                return self.run_import_in_thread(
+                    b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,new.gov.uk\n", user
+                )
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            imported = executor.submit(run)
+            try:
+                self.assertTrue(discovered.wait(timeout=5))
+                # Deliberately bypass Admin's advisory locks, like an external bulk writer.
+                Organisation.objects.filter(pk=council.pk).update(gss_code="E06000001")
+            finally:
+                release.set()
+            with self.assertRaises(OrganisationImportError) as caught:
+                imported.result(timeout=20)
+        self.assertEqual(caught.exception.issues[0].field, "Database")
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Other Council")
+        self.assertEqual(council.history.count(), 1)
+        self.assertFalse(AllowedEmailDomain.objects.exists())
+        self.assertFalse(OrganisationEmailDomain.objects.exists())
+
     def test_concurrent_imports_cannot_create_normalised_name_conflicts(self):
         user = create_importer()
         results = self.import_simultaneously(

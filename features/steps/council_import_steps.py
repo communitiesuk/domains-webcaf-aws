@@ -82,6 +82,38 @@ def check_council_import_unchanged(context):
     assert run_async_orm(import_snapshot) == context.csv_before_upload
 
 
+@when("the imported council Admin edit page is opened in another tab")
+def open_council_admin_tab(context):
+    def council_id():
+        from webcaf.webcaf.models import Organisation
+
+        return Organisation.objects.get(gss_code="E06000001").pk
+
+    pk = run_async_orm(council_id)
+    context.council_admin_context = context.browser.new_context(storage_state=context.page.context.storage_state())
+    context.council_admin_page = context.council_admin_context.new_page()
+    context.council_admin_page.goto(context.config.userdata["base_url"] + f"/admin/webcaf/organisation/{pk}/change/")
+    expect(context.council_admin_page.locator("#id_revision")).to_have_attribute("type", "hidden")
+
+
+@when('the old council Admin form is saved with name "{name}"')
+def save_old_council_admin_form(context, name):
+    context.csv_before_admin_save = run_async_orm(import_snapshot)
+    context.council_admin_page.locator("#id_name").fill(name)
+    context.council_admin_page.locator('[name="_save"]').click()
+
+
+@then("the stale council Admin save is rejected without changing any records")
+def check_stale_council_admin_save(context):
+    try:
+        expect(context.council_admin_page.locator(".errorlist.nonfield")).to_contain_text(
+            "This organisation changed while you were editing. Reload the page"
+        )
+        assert run_async_orm(import_snapshot) == context.csv_before_admin_save
+    finally:
+        context.council_admin_context.close()
+
+
 @then("the council CSV upload changed no users or profiles")
 def check_council_import_users_unchanged(context):
     after = run_async_orm(import_snapshot)

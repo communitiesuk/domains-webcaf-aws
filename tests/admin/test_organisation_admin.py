@@ -1,9 +1,10 @@
 import csv
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from io import StringIO
 from threading import Event
 from unittest.mock import patch
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -127,7 +128,12 @@ class OrganisationAdminTest(TestCase):
         council = Organisation.objects.create(name="Test Council", organisation_type="council", gss_code="E06000001")
         form_class = self.admin.get_form(self.factory.get("/admin/webcaf/organisation/add/"))
         form = form_class(
-            data={"name": "test  COUNCIL", "organisation_type": "council", "gss_code": council.gss_code},
+            data={
+                "name": "test  COUNCIL",
+                "organisation_type": "council",
+                "gss_code": council.gss_code,
+                "revision": form_class(instance=council)["revision"].value(),
+            },
             instance=council,
         )
         self.assertTrue(form.is_valid(), form.errors)
@@ -148,6 +154,73 @@ class OrganisationAdminCouncilSubtypeTest(TestCase):
         assurer = Organisation(name="Test Assurer", organisation_type="independent-assurer")
         self.assertEqual(self.admin.council_subtype(council), "County council")
         self.assertEqual(self.admin.council_subtype(assurer), "-")
+
+
+class OrganisationAdminRevisionTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username="admin", email="admin@test.gov.uk")
+        self.client.force_login(self.user)
+        self.council = Organisation.objects.create(
+            name="Test Council", organisation_type="council", gss_code="E06000001"
+        )
+        self.url = reverse("admin:webcaf_organisation_change", args=[self.council.pk])
+
+    def revision(self, url=None):
+        response = self.client.get(url or self.url)
+        self.assertContains(response, 'type="hidden" name="revision"')
+        return response.context["adminform"].form["revision"].value()
+
+    def post(self, revision):
+        return self.client.post(
+            self.url,
+            {
+                "name": "Admin Rename",
+                "organisation_type": "council",
+                "gss_code": self.council.gss_code,
+                "revision": revision,
+                "email_domain_links-TOTAL_FORMS": "0",
+                "email_domain_links-INITIAL_FORMS": "0",
+                "_save": "Save",
+            },
+        )
+
+    def test_missing_tampered_and_other_record_revisions_cannot_bypass_stale_detection(self):
+        valid = self.revision()
+        other = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        other_revision = self.revision(reverse("admin:webcaf_organisation_change", args=[other.pk]))
+        for revision in ("", valid + "tampered", other_revision):
+            with self.subTest(revision=revision):
+                response = self.post(revision)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("changed", str(response.context["adminform"].form.non_field_errors()))
+                self.council.refresh_from_db()
+                self.assertEqual(self.council.name, "Test Council")
+                self.assertEqual(self.council.history.count(), 1)
+        self.assertEqual(self.post(valid).status_code, 302)
+        self.assertNotIn("revision", LogEntry.objects.latest("action_time").change_message.lower())
+
+    def test_domain_only_import_invalidates_open_admin_form_without_losing_links(self):
+        revision = self.revision()
+        result = import_organisations(
+            SimpleUploadedFile("councils.csv", OrganisationAdminImportNameConcurrencyTest.content), user=self.user
+        )
+        self.assertEqual(result.updated, 1)
+        response = self.post(revision)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("changed", str(response.context["adminform"].form.non_field_errors()))
+        self.assertEqual(self.council.history.count(), 2)
+        self.assertEqual(self.council.email_domain_links.count(), 1)
+
+    def test_change_between_object_loading_and_form_creation_does_not_sign_newer_values(self):
+        Organisation.objects.filter(pk=self.council.pk).update(name="Latest Council")
+        admin = OrganisationAdmin(Organisation, AdminSite())
+        form_class = admin.get_form(RequestFactory().get(self.url), self.council)
+        revision = form_class(instance=self.council)["revision"].value()
+        response = self.post(revision)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("changed", str(response.context["adminform"].form.non_field_errors()))
+        self.council.refresh_from_db()
+        self.assertEqual(self.council.name, "Latest Council")
 
 
 class OrganisationAdminRemovedFieldsTest(TestCase):
@@ -258,9 +331,12 @@ class OrganisationAdminImportCSVTest(TestCase):
 
     def test_admin_reconciliation_is_audited_and_following_import_uses_same_record(self):
         existing = self.legacy_council()
+        url = reverse("admin:webcaf_organisation_change", args=[existing.pk])
+        revision = self.client.get(url).context["adminform"].form["revision"].value()
         response = self.client.post(
-            reverse("admin:webcaf_organisation_change", args=[existing.pk]),
+            url,
             {
+                "revision": revision,
                 "name": existing.name,
                 "organisation_type": "council",
                 "gss_code": "E06000001",
@@ -618,10 +694,20 @@ class OrganisationAdminImportNameConcurrencyTest(TransactionTestCase):
         finally:
             connections.close_all()
 
-    def run_admin_post(self, organisation=None, name="test  COUNCIL", lock_attempted=None, history_id=None):
+    def run_admin_post(
+        self,
+        organisation=None,
+        name="test  COUNCIL",
+        lock_attempted=None,
+        history_id=None,
+        code=None,
+        row_attempted=None,
+    ):
         def track_lock(execute, sql, params, many, context):
             if lock_attempted is not None and "pg_advisory_xact_lock" in sql and len(params) == 1:
                 lock_attempted.set()
+            if row_attempted is not None and 'FROM "webcaf_organisation"' in sql and "FOR UPDATE" in sql:
+                row_attempted.set()
             return execute(sql, params, many, context)
 
         try:
@@ -635,13 +721,18 @@ class OrganisationAdminImportNameConcurrencyTest(TransactionTestCase):
                 url = reverse("admin:webcaf_organisation_change", args=[organisation.pk])
             else:
                 url = reverse("admin:webcaf_organisation_add")
+            form = client.get(url).context["adminform"].form
+            revision = {"revision": form["revision"].value()} if organisation is not None else {}
             with connection.execute_wrapper(track_lock):
                 return client.post(
                     url,
                     {
                         "name": name,
                         "organisation_type": "council",
-                        "gss_code": organisation.gss_code if organisation is not None else "E06000002",
+                        "gss_code": code
+                        if code is not None
+                        else (organisation.gss_code if organisation is not None else "E06000002"),
+                        **revision,
                         "email_domain_links-TOTAL_FORMS": "0",
                         "email_domain_links-INITIAL_FORMS": "0",
                         "_save": "Save",
@@ -715,6 +806,145 @@ class OrganisationAdminImportNameConcurrencyTest(TransactionTestCase):
 
     def test_admin_create_waits_for_import_then_rejects_conflicting_name(self):
         self.assert_import_wins()
+
+    def assert_same_record_edit_is_rejected(self, *, changed_code=False, restore=False):
+        council = Organisation.objects.create(name="Old Council", organisation_type="council", gss_code="E06000001")
+        history_id = council.history.first().history_id if restore else None
+        planned, release, attempted = Event(), Event(), Event()
+        original = organisation_importer._plan_rows
+
+        def pause(*args, **kwargs):
+            result = original(*args, **kwargs)
+            planned.set()
+            if not release.wait(timeout=15):
+                raise AssertionError("Import not released")
+            return result
+
+        with patch.object(organisation_importer, "_plan_rows", new=pause):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                imported = executor.submit(self.run_import)
+                try:
+                    self.assertTrue(planned.wait(timeout=5))
+                    posted = executor.submit(
+                        self.run_admin_post,
+                        council,
+                        "Admin Rename",
+                        None if changed_code else attempted,
+                        history_id,
+                        "E06000002" if changed_code else None,
+                        attempted if changed_code else None,
+                    )
+                    self.assertTrue(attempted.wait(timeout=5))
+                finally:
+                    release.set()
+                self.assertEqual(imported.result(timeout=20).updated, 1)
+                response = posted.result(timeout=20)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("changed", str(response.context["adminform"].form.non_field_errors()))
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Test Council")
+        self.assertEqual(council.history.count(), 2)
+
+    def test_same_record_admin_rename_cannot_overwrite_import_after_identity_lock_wait(self):
+        self.assert_same_record_edit_is_rejected()
+
+    def test_same_record_admin_edit_of_both_name_and_code_is_rejected_after_row_lock_wait(self):
+        self.assert_same_record_edit_is_rejected(changed_code=True)
+
+    def test_same_record_history_restore_is_rejected_after_row_lock_wait(self):
+        self.assert_same_record_edit_is_rejected(changed_code=True, restore=True)
+
+    def test_stale_browser_submission_and_history_restore_are_rejected(self):
+        council = Organisation.objects.create(name="Old Council", organisation_type="council", gss_code="E06000001")
+        history_id = council.history.first().history_id
+        client = Client()
+        client.force_login(self.user)
+        for url in (
+            reverse("admin:webcaf_organisation_change", args=[council.pk]),
+            reverse("admin:webcaf_organisation_simple_history", args=[council.pk, history_id]),
+        ):
+            with self.subTest(url=url):
+                form = client.get(url).context["adminform"].form
+                revision = {"revision": form["revision"].value()} if "revision" in form.fields else {}
+                council.name = "Latest Council"
+                council.save()
+                before = council.history.count()
+                response = client.post(
+                    url,
+                    {
+                        "name": "Old Council",
+                        "gss_code": council.gss_code,
+                        "organisation_type": "council",
+                        "email_domain_links-TOTAL_FORMS": "0",
+                        "email_domain_links-INITIAL_FORMS": "0",
+                        "_save": "Save",
+                        **revision,
+                    },
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("changed", str(response.context["adminform"].form.non_field_errors()))
+                council.refresh_from_db()
+                self.assertEqual(council.name, "Latest Council")
+                self.assertEqual(council.history.count(), before)
+
+    def test_gss_assignment_cannot_enter_import_state_after_row_lock_discovery(self):
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        discovered, release = Event(), Event()
+
+        def pause_after_row_locks(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if 'FROM "webcaf_organisation"' in sql and "FOR UPDATE" in sql:
+                discovered.set()
+                if not release.wait(timeout=15):
+                    raise AssertionError("Import not released")
+            return result
+
+        def import_with_pause():
+            with connection.execute_wrapper(pause_after_row_locks):
+                return self.run_import()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            imported = executor.submit(import_with_pause)
+            try:
+                self.assertTrue(discovered.wait(timeout=5))
+                posted = executor.submit(self.run_admin_post, council, "Admin Rename", None, None, "E06000001")
+                with self.assertRaises(TimeoutError):
+                    posted.result(timeout=1)
+            finally:
+                release.set()
+            self.assertEqual(imported.result(timeout=20).created, 1)
+            response = posted.result(timeout=20)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("gss_code", response.context["adminform"].form.errors)
+        council.refresh_from_db()
+        self.assertEqual(council.gss_code, "E06000002")
+
+    def test_import_waits_for_admin_gss_assignment_then_locks_and_updates_that_record(self):
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        validated, release, attempted = Event(), Event(), Event()
+        original = OrganisationAdmin.save_model
+
+        def pause(admin, *args, **kwargs):
+            validated.set()
+            if not release.wait(timeout=15):
+                raise AssertionError("Admin not released")
+            return original(admin, *args, **kwargs)
+
+        with patch.object(OrganisationAdmin, "save_model", new=pause):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                posted = executor.submit(self.run_admin_post, council, "Admin Rename", None, None, "E06000001")
+                try:
+                    self.assertTrue(validated.wait(timeout=5))
+                    imported = executor.submit(self.run_import, attempted)
+                    self.assertTrue(attempted.wait(timeout=5))
+                finally:
+                    release.set()
+                self.assertEqual(posted.result(timeout=20).status_code, 302)
+                self.assertEqual(imported.result(timeout=20).updated, 1)
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Test Council")
+        self.assertEqual(council.gss_code, "E06000001")
+        self.assertEqual(Organisation.objects.count(), 1)
 
     def test_admin_rename_waits_for_import_then_rejects_conflicting_name(self):
         council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")

@@ -67,6 +67,23 @@ Feature: Permitted staff can import councils from CSV
     And the council import shows error "Missing required permission: webcaf.add_organisationemaildomain."
     And the council CSV upload changed no records
 
+  Scenario: An open Admin form cannot overwrite an imported council rename
+    When upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Test Council,E06000001,Council,cs681-shared.gov.uk
+      """
+    Then the council import reports "1 created, 0 updated, 0 unchanged."
+    When the imported council Admin edit page is opened in another tab
+    And upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Renamed Council,E06000001,Council,
+      """
+    Then the council import reports "0 created, 1 updated, 0 unchanged."
+    When the old council Admin form is saved with name "CSV Test Council"
+    Then the stale council Admin save is rejected without changing any records
+
   Scenario: Staff need the relevant permissions for domain imports and council updates
     Given the council CSV importer has only the permissions "add_organisation,add_allowedemaildomain,add_organisationemaildomain"
     When upload this council CSV:

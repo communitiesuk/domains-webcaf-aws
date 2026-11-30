@@ -20,7 +20,7 @@ from django.forms.models import model_to_dict
 
 from webcaf.webcaf.forms.organisation import OrganisationAdminForm
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
-from webcaf.webcaf.utils.organisation_names import lock_organisation_names, normalise_organisation_name
+from webcaf.webcaf.utils.organisation_names import lock_organisation_identities, normalise_organisation_name
 
 REQUIRED_HEADERS = ("Organisation", "GSS code", "Type")
 OPTIONAL_HEADERS = ("Domains",)
@@ -406,9 +406,10 @@ def _lock_import_state(rows):
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x57434146, 1])
 
-    # Admin uses the same destination-name locks. Take the entire batch before
-    # reading organisations or locking rows, including names not yet in the DB.
-    lock_organisation_names(row.name for row in rows)
+    # Admin reserves the same destination identities before taking row locks.
+    # Include unassigned codes so no newly matching row can enter the refreshed
+    # plan without first participating in this protocol.
+    lock_organisation_identities(names=(row.name for row in rows), gss_codes=(row.gss_code for row in rows))
     codes = {row.gss_code for row in rows if row.gss_code}
     names = {normalise_organisation_name(row.name) for row in rows}
     domain_names = {name for row in rows for name in row.domains}
@@ -450,6 +451,10 @@ def _lock_import_state(rows):
     # confirmed its GSS code, or changed a link. Other organisations are read-only
     # inputs to name checks, reconciliation and the point-in-time absence report.
     organisations = list(Organisation.objects.order_by("pk"))
+    if any(organisation.gss_code in codes and organisation.pk not in relevant_ids for organisation in organisations):
+        # Fail closed for writers outside the Admin/import protocol as well: a
+        # refresh must never turn a previously unrelated, unlocked row into a save target.
+        raise OperationalError("An organisation identity changed outside the import locking protocol.")
     links = defaultdict(dict)
     for link in OrganisationEmailDomain.objects.filter(domain__domain__in=domain_names).select_related("domain"):
         links[link.organisation_id][link.domain.domain] = link

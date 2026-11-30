@@ -124,12 +124,20 @@ outside the importer.
 The complete file is validated before any organisation, allowed domain or domain link is saved. All detected row
 problems are shown together. Database-dependent checks and writes run in one transaction. A PostgreSQL
 transaction-scoped advisory lock serialises CSV imports, including imports of previously unseen GSS codes or domains.
-Name-scoped advisory locks coordinate the importer with organisation Admin creates and renames. The importer locks
-all uploaded destination names in a stable order before reading organisation data or taking row locks; Admin takes
-the same name lock during form validation and holds it through the POST transaction. Conflicts are checked after
-any name-lock wait, so concurrent Admin writes cannot introduce a case/whitespace-equivalent name between the
-import's name check and save. Different names do not share a global Admin lock.
-Admin history restores use the same form inside a transaction and cannot bypass these checks.
+Identity-scoped advisory locks coordinate the importer with organisation Admin creates, edits and history restores.
+Each writer reserves all its destination names and GSS codes in one stable, sorted batch before taking organisation
+row locks. The importer reserves the whole file's identities up front, including unassigned codes; its shared
+validation form takes no additional locks later. Admin reserves the submitted name/code and locks the current
+organisation row before validation. Conflicts are checked after lock waits. This prevents normalized-name clashes
+and stops a concurrent GSS assignment from adding an unlocked save target to the import's refreshed plan.
+The importer also rejects a refreshed save target outside its locked set if another writer bypasses this protocol.
+
+Admin change and history-restore pages include a signed revision token tied to the live record's fields and audit
+revision. A POST compares it against the locked live record, rejecting missing, invalid or stale revisions with an
+instruction to reload and review. This prevents an old browser submission or a form loaded before a lock wait from
+overwriting imported changes, including domain-only imports. History restores deliberately display historical
+values, but their revision baseline is the live record when the restore page opens. They run inside a transaction
+and cannot bypass the identity, row-lock or stale-edit checks. No revision column or migration is needed.
 
 Organisation, domain and link row locks are limited to matched records, name-conflict/reconciliation candidates and
 the supplied domains and relevant links, in that order. Unrelated Admin edits do not acquire the import lock and are
@@ -137,9 +145,10 @@ not blocked by blanket row locks. Organisation data and links are refreshed afte
 protect against conflicting new records from other writers. Absence reporting is a point-in-time view, not a lock on
 all absent councils.
 
-This name-conflict guarantee applies to the CSV importer and Django Admin, not arbitrary SQL, bulk writes or
-standalone form validation outside a transaction. Any new organisation-writing entrypoint must use the same name
-locks and revalidation in a transaction; no database-wide normalised-name constraint or data cleanup is introduced.
+These coordination guarantees apply to the CSV importer and Django Admin, not arbitrary SQL, bulk writes or
+standalone form validation outside a transaction. Any new organisation-writing entrypoint must use the same identity
+locks, row locks and revalidation in a transaction; no database-wide normalised-name constraint or data cleanup is
+introduced.
 
 A validation, lock or persistence failure rolls back the whole import, including newly created domains, links,
 councils and their history. Database sequences may advance even when their transaction is rolled back.

@@ -1,4 +1,4 @@
-"""Shared name comparison and transaction locks for Admin and CSV imports."""
+"""Shared identity comparison and transaction locks for Admin and CSV imports."""
 
 from hashlib import sha256
 
@@ -10,19 +10,20 @@ def normalise_organisation_name(name: str) -> str:
     return " ".join(name.split()).casefold()
 
 
-def lock_organisation_names(names) -> None:
-    """Hold destination-name locks until the caller's transaction ends.
+def lock_organisation_identities(*, names=(), gss_codes=()) -> None:
+    """Hold destination-name and GSS-code locks until the transaction ends.
 
-    Acquire every name in a batch before taking row locks. Stable, sorted keys
+    Acquire every identity in a batch before taking row locks. Stable, sorted keys
     prevent lock-order inversions; Python's process-randomised hash() cannot be
     used here. Hashing also keeps raw names out of SQL logs.
     """
     if not connection.in_atomic_block:
-        raise TransactionManagementError("Organisation name locks require an active transaction.")
+        raise TransactionManagementError("Organisation identity locks require an active transaction.")
+    identities = {f"name:{normalise_organisation_name(value)}" for value in names if value and value.strip()}
+    identities.update(f"gss:{value.strip()}" for value in gss_codes if value and value.strip())
     keys = {
-        int.from_bytes(sha256(f"webcaf.organisation.name:{name}".encode()).digest()[:8], "big", signed=True)
-        for value in names
-        if (name := normalise_organisation_name(value))
+        int.from_bytes(sha256(f"webcaf.organisation.{identity}".encode()).digest()[:8], "big", signed=True)
+        for identity in identities
     }
     with connection.cursor() as cursor:
         for key in sorted(keys):
