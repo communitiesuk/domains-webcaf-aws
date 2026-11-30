@@ -376,13 +376,9 @@ class OrganisationEmailDomainAdmin(SimpleHistoryAdmin):
 class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: ignore
     model = Organisation
     form = OrganisationAdminForm
-    search_fields = ["name", "systems__name", "reference", "gss_code"]
-    list_display = ["name", "reference", "gss_code"]
-    readonly_fields = ["reference"]
-    optional_fields = ["reference"]
-    autocomplete_fields = [
-        "parent_organisation",
-    ]
+    search_fields = ["name", "systems__name", "gss_code"]
+    list_display = ["name", "id", "gss_code", "council_subtype"]
+    readonly_fields = ["council_subtype"]
     inlines = [OrganisationEmailDomainInline]
 
     def get_formset_kwargs(self, request, obj, inline, prefix):
@@ -390,6 +386,10 @@ class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: 
         if isinstance(inline, OrganisationEmailDomainInline):
             kwargs["can_change_existing_links"] = inline.has_change_permission(request, obj)
         return kwargs
+
+    @admin.display(description="Council subtype")
+    def council_subtype(self, obj):
+        return obj.council_subtype or "-"
 
     logger = logging.getLogger("OrganisationAdmin")
     csv_headers = CSV_HEADERS

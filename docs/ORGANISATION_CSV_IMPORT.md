@@ -1,20 +1,10 @@
 # Council organisation CSV import
 
-## Purpose and delivery status
+## Purpose
 
-The Django Admin import creates and updates council and combined-authority organisations by GSS code. It does not
-create or update users, user profiles, memberships or roles. User onboarding is handled separately.
-
-The central-government import has been replaced at its existing URLs. Legacy files are rejected rather than
-automatically interpreted as council data.
-
-The CSV schema below is agreed for CS-681. Organisation type labels and classifications, including Greater London
-Authority, still require confirmation under CS-680.
-
-**Automatic creation of new AllowedEmailDomain records is deferred.** CS-681's domain approval question is still
-open. For now, an authorised administrator must approve a new domain in Allowed email domains before it can be
-imported. The importer must not silently expand the sign-in allowlist. This is a deliberate outstanding part of AC10,
-not a replacement for agreeing the approval policy with the ticket owners.
+The Django Admin import creates and updates Council organisations by GSS code, including combined authorities.
+It does not create or update users, user profiles, memberships or roles. User onboarding is handled separately.
+MHCLG and Independent assurer organisations remain managed in Django Admin, outside this council import.
 
 ## Access
 
@@ -22,102 +12,125 @@ Open `/admin/webcaf/organisation/` and select **Import councils from CSV**. A te
 at `/admin/webcaf/organisation/import-org-csv-template/`.
 
 The upload page, upload action and template download require an active staff account with
-`webcaf.add_organisation`. This permission authorises both creation and updates through this importer, as specified
-by CS-681. Ordinary staff without it are refused. The import link is hidden when the permission is absent.
+`webcaf.add_organisation`. This permission authorises both creation and updates through this importer. Staff without
+it are refused and do not see the import link.
 
 ## CSV schema
 
 ```csv
-Organisation,GSS code,Type,Contact email,Domains
-Example Council,E06000001,Council,contact@example.gov.uk,example.gov.uk;shared.gov.uk
-Example Combined Authority,E47000001,Combined authority,,shared.gov.uk
+Organisation,GSS code,Type,Domains
+Example Council,E06000001,Council,example.gov.uk;shared.gov.uk
+Example Combined Authority,E47000001,Council,shared.gov.uk
 ```
 
 - `Organisation`: required name, validated using the organisation Admin form.
-- `GSS code`: required; one uppercase letter followed by eight digits, unique per organisation.
-- `Type`: required; currently the exact model labels `Council` or `Combined authority`.
-- `Contact email`: optional column and value; a valid nonblank value replaces the existing contact email.
-- `Domains`: optional column and value; semicolon-separated approved email domains, added to the organisation's links.
+- `GSS code`: required, unique and in the official ONS list accepted by Django Admin.
+- `Type`: required; the exact label `Council`, including combined authorities.
+- `Domains`: optional column and value; semicolon-separated domains, added to the organisation's links.
 
-Header order does not matter. Required columns must be present, but either optional column may be omitted.
-Missing, unexpected, duplicate and unsupported legacy headers are reported explicitly. `Reference`,
-`Lead Government Department`, and `Email1` to `Email6` are unsupported and cause the whole file to be rejected.
+Combined authority is a **derived council subtype**, not a CSV type value. The importer displays the subtype from
+`Organisation.council_subtype` without storing it or maintaining a separate mapping. See
+[Organisation types](ORGANISATION_TYPES.md) for subtype rules, the official code list and how to update it.
 
-Files must be UTF-8 (a UTF-8 BOM is accepted), at most 5 MiB, and contain at least one organisation. Completely empty
+Header order does not matter. All three required columns must be present; `Domains` may be omitted. The downloadable
+template includes all four columns. Missing, unexpected, duplicate and unsupported headers are identified explicitly,
+alongside the expected schema.
+
+This replaces the central-government import at the same URLs. `Contact email`, `Organisation ID`, legacy `Reference`,
+`Lead Government Department` and `Email1` to `Email6` columns are rejected. Convert old files, including the CS-458 v3
+dataset, explicitly to this schema: GSS code is the matching key, not an organisation ID or generated reference.
+
+Files must be UTF-8 (a UTF-8 BOM is accepted), at most 5 MiB, and contain at least one council. Completely empty
 lines are ignored. Incorrect column counts, malformed CSV and invalid encoding are rejected. Error row numbers refer
 to physical CSV lines, including the header and any multiline quoted fields.
 
-## Matching and updates
+## Matching and validation
 
-An existing GSS code identifies an update, including a renamed council. A new GSS code identifies a possible new
-organisation, subject to the reconciliation checks below. The importer never uses a supplied WebCAF reference,
-automatically overwrites an existing GSS code, or merges records.
+An existing GSS code identifies an update, including a renamed council. A code belonging to any record that is not
+already of type Council (including an unclassified record) rejects the entire import with a conflict message. The
+importer never silently changes another organisation's type, overwrites its GSS code or merges records.
 
-Duplicate GSS codes or names in a file reject the entire import. Name comparison for duplicate detection and
-reconciliation ignores case and repeated whitespace. Conflicting names belonging to another GSS code are rejected.
-The normal Django Admin form validates each proposed organisation, including email, name length and uniqueness.
+A new GSS code identifies a possible new council, subject to the reconciliation checks below. Duplicate GSS codes
+or names in a file reject the entire import. Name comparison for duplicate detection and reconciliation ignores case
+and repeated whitespace. Name conflicts with other organisations are rejected. Each proposed organisation is
+validated by the same form as Django Admin, including the official GSS code list, name length and uniqueness.
 
-On re-import:
+## Domain imports and sign-in eligibility
 
-- A blank or omitted contact email preserves the existing email; a nonblank valid email replaces it.
-- Blank or omitted domains preserve all existing links.
-- Supplied domains are additive. No links are removed, no primary domain is automatically selected or demoted, and
-  a supplied retired link blocks import pending Admin review rather than being silently reactivated.
+**Only import approved domain data.** Creating an `AllowedEmailDomain` record changes eligibility for sign-in.
+Staff must obtain dataset sign-off before live uploads; a domain's presence in the file is not evidence of approval.
+The importer introduces no separate approval model or CSV approval flag. See the operational checklist below for
+outstanding decisions.
+
+The importer validates all supplied domains, creates missing allowed email domains once and links them to the
+councils. Domain and link history records identify the importing staff member and CSV row. Domain behaviour is:
+
+- A blank or omitted domains cell preserves all existing links.
+- Populated domains cells are additive: they do not remove or replace existing links.
 - Domain names use the existing canonicalisation rules: lowercase, IDNA ASCII encoding and no trailing dot.
-- A domain may be shared by several organisations. Repeated domains do not create duplicate links.
-- Generated references, contact name/role and parent organisations are preserved.
-- No record or history entry is written for an unchanged organisation.
+- A domain may be shared by several councils. Repeated domains create no duplicate domains or links.
+- No primary domain is automatically selected or demoted.
+- A supplied retired link blocks import pending explicit Admin review rather than being silently reactivated.
 
-Removing optional data or changing primary/retired domain settings remains an explicit Admin operation.
+Removal, replacement and primary/retired link changes remain explicit Admin operations.
 
-## Reconciliation before creating records
+## Reconciliation before creating councils
 
-For each previously unseen GSS code, the importer checks existing organisations without GSS codes for:
+For each previously unseen GSS code, the importer checks existing **Council records without GSS codes** for:
 
 1. A name matching after case and whitespace normalisation.
 2. An overlapping linked email domain, including retired links.
 
-These are review signals, **not proof that two organisations are the same**. Shared domains may produce multiple
-candidates. Any candidates block the entire file and are listed with IDs, reasons and links to Django Admin.
-The importer performs no fuzzy-name inference: a renamed organisation with neither a matching normalised name nor
-a shared linked domain cannot be identified automatically and requires dataset review before upload.
+MHCLG, Independent assurer and unclassified records are not reconciliation candidates. Their existing names and
+GSS codes are still protected by conflict checks and model uniqueness validation.
 
-Staff must review the candidates and explicitly populate the confirmed organisation's GSS code in Django Admin,
-using an account with organisation change permission. Admin history records the change and acting user. Then
-re-upload the file; the organisation is now matched by GSS code. Resolve ambiguous matches and conflicting data
-before retrying. Never assign a different GSS code to bypass a conflict.
+Potential matches are review signals, **not proof that two councils are the same**. Shared domains may produce
+multiple candidates. Any candidates block the entire file and are listed with IDs, reasons and links to Django Admin.
+The importer performs no fuzzy-name inference: a renamed council with neither a matching normalised name nor a shared
+linked domain cannot be identified automatically and requires dataset review before upload.
 
-If review establishes that all candidates are different organisations (for example, unrelated bodies sharing a
-domain), explicitly create the new organisation with its correct GSS code in Django Admin, then re-upload. This
-records the staff member's decision in the new organisation's history without changing the unrelated candidates.
-There is no unchecked "ignore matches" option in the importer.
+To resolve candidates:
+
+1. Review the candidates and any conflicting data before retrying.
+2. If a candidate is the same council, populate its GSS code in Django Admin using an account with organisation
+   change permission. If all candidates are different councils, explicitly create the new council with its correct
+   GSS code in Admin, leaving the unrelated candidates unchanged.
+3. Re-upload the file to match the confirmed council by GSS code. Admin history records the acting user and the
+   creation or change.
+
+There is no unchecked "ignore matches" option. Merges and changes to existing GSS codes require an explicit action
+outside the importer.
 
 ## Atomicity, results and audit
 
-The complete file is validated before any organisation or domain link is saved. All detected row problems are shown
-together. Database-dependent checks and writes run in one transaction, with stable locking and unique constraints
-protecting against concurrent changes. A validation or persistence failure rolls back the whole import, including
-new organisations, domain links and their history. Database error details are not exposed or logged because they
-may contain contact email addresses. Database sequences may advance even when their transaction is rolled back.
+The complete file is validated before any organisation, allowed domain or domain link is saved. All detected row
+problems are shown together. Database-dependent checks and writes run in one transaction, with stable locking and
+unique constraints protecting against concurrent changes. A validation or persistence failure rolls back the whole
+import, including newly created domains, links, councils and their history. Database sequences may advance even
+when their transaction is rolled back.
 
 After success the page shows:
 
-- Organisations created, updated and unchanged. Adding a domain link counts as an organisation update.
-- Per-organisation changes, with contact email changes masked.
-- Every existing organisation absent from the file, including those without GSS codes. These records are not changed
-  or deleted; omission is only reported for staff review.
+- Councils created, updated and unchanged. Adding a domain link counts as a council update.
+- Per-council changes, linked domains and derived council subtypes.
+- Existing **Council records** absent from the file, including combined authorities and councils without GSS codes.
+  These records are not changed or deleted; omission is only reported for staff review. Other organisation types
+  and unclassified records are excluded from the absence list.
 
-Organisation and link history records identify the importing staff user and CSV row. Application logs contain only
-counts or a generic rejection message, never CSV rows, filenames, full email addresses or database exception details.
-Development SQL logging withholds queries containing `@`, including INSERT parameters and historical-record writes,
-so enabling `DEBUG` does not expose uploaded email addresses through the database logger.
+No record or history entry is written for an unchanged council. Application logs contain only counts or a generic
+rejection message, never raw CSV rows, filenames, full email addresses or database exception details. Development SQL
+logging withholds queries containing `@`, so rejected personal data cannot leak through the database logger.
 
 Refreshing a successful POST re-runs validation and import, but an identical upload is idempotent. There is no
 persistent uploaded-file storage, automatic reconciliation workflow or new import-job model.
 
-## Remaining decisions before CS-681 acceptance
+## Before live use
 
-- Confirm organisation type labels and classifications under CS-680, including Greater London Authority.
-- Agree and implement the approval rule for adding previously unknown domains to the authentication allowlist.
+- Confirm the dataset/domain approval process; this remains an outstanding operational decision.
 - Confirm that manual reconciliation with existing Django Admin history and the documented candidate rules meets
   AC14's review and audit requirements.
+- Resolve source-dataset discrepancies before the CS-459 import. GLA codes `E12000007` and `E61000001` are not in
+  the official council list and are rejected, as in Django Admin. Do not bypass validation or invent a new type.
+- CS-680 migrations remove contact, parent and generated-reference fields. Do not restore these fields or run the
+  removal migrations against an existing database without the required operational approval. Sandbox resets,
+  profile deletions and export-bucket cleanup are separate operations, not part of this importer.

@@ -5,7 +5,14 @@ from behave import step, then
 from behave.runner import Context
 from playwright.sync_api import expect
 
-from features.util import exists_model, get_model
+from features.util import exists_model, get_model, run_async_orm
+
+
+@then('exactly one user matches email "{email}" ignoring case')
+def check_single_user_ignoring_email_case(context, email):
+    from django.contrib.auth.models import User
+
+    assert run_async_orm(User.objects.filter(email__iexact=email).count) == 1
 
 
 @then('User model with email "{email}" should exist with "{user_role}" user role')
@@ -37,22 +44,6 @@ def check_user_does_not_exist(context, email):
     assert not user_profile_exists, (
         f"User profile with email '{email}' was found in the database but should have been removed."
     )
-
-
-@then('check organisation "{org_name}" has type "{type}" and contact details "{name}" "{role}" and "{email}"')
-def check_saved_org_has_expected_fields(context, org_name, type, name, role, email):
-    from webcaf.webcaf.models import Organisation
-
-    organisation = get_model(
-        Organisation,
-        **{
-            "name": org_name,
-        },
-    )
-    assert organisation.organisation_type == type, f"organisation  {org_name} type is not {type} as expected"
-    assert organisation.contact_name == name, f"organisation {org_name} contact name is not {name} as expected"
-    assert organisation.contact_role == role, f"organisation {org_name} contact role is not {role} as expected"
-    assert organisation.contact_email == email, f"organisation {org_name} contact email is not {email} as expected"
 
 
 @step('confirm the current assessment has expected data "{data_file_name}"')

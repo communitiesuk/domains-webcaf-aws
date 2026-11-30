@@ -1,7 +1,7 @@
 import csv
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO, StringIO
-from threading import Event
+from threading import Barrier, Event
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
@@ -12,11 +12,12 @@ from django.test import RequestFactory, TestCase, TransactionTestCase
 
 from webcaf.webcaf.admin import OrganisationAdmin
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
+from webcaf.webcaf.utils import organisation_importer
 from webcaf.webcaf.utils.organisation_importer import (
     CSV_HEADERS,
-    LEGACY_HEADERS,
     MAX_CSV_BYTES,
     REQUIRED_HEADERS,
+    UNSUPPORTED_HEADERS,
     OrganisationImportError,
     import_organisations,
 )
@@ -29,6 +30,13 @@ class OrganisationImporterTest(TestCase):
     @staticmethod
     def row(**overrides):
         return {"Organisation": "Test Council", "GSS code": "E06000001", "Type": "Council", **overrides}
+
+    @staticmethod
+    def legacy_council(name):
+        organisation = Organisation(name=name, organisation_type="council")
+        # Existing legacy data can lack a code, although new Admin/model saves cannot.
+        Organisation.objects.bulk_create([organisation])
+        return organisation
 
     def upload(self, rows, headers=CSV_HEADERS):
         buffer = StringIO()
@@ -56,66 +64,50 @@ class OrganisationImporterTest(TestCase):
         )
         return [list(model.objects.order_by(model._meta.pk.name).values()) for model in models]
 
-    def test_creates_council_and_combined_authority_with_contact_email(self):
-        result = self.import_rows(
-            [
-                self.row(**{"Contact email": "contact@test.gov.uk"}),
-                self.row(
-                    **{"Organisation": "Combined Authority", "GSS code": "E47000001", "Type": "Combined authority"}
-                ),
-            ]
-        )
-        self.assertEqual((result.created, result.updated, result.unchanged), (2, 0, 0))
-        council = Organisation.objects.get(gss_code="E06000001")
-        self.assertEqual(council.contact_email, "contact@test.gov.uk")
-        self.assertEqual(council.organisation_type, "council")
-        self.assertTrue(council.reference)
-        self.assertEqual(Organisation.objects.get(gss_code="E47000001").organisation_type, "combined-authority")
+    def test_imports_every_supported_subtype_as_council_using_the_model_mapping(self):
+        expected = {
+            "E06000014": "Unitary authority",
+            "E07000110": "Non-metropolitan district",
+            "E08000035": "Metropolitan district",
+            "E09000033": "London borough",
+            "E10000016": "County council",
+            "E47000003": "Combined authority",
+        }
+        rows = [self.row(**{"Organisation": f"Council {code}", "GSS code": code}) for code in expected]
+        result = self.import_rows(rows)
+        self.assertEqual((result.created, result.updated, result.unchanged), (6, 0, 0))
+        for change in result.changes:
+            with self.subTest(code=change.gss_code):
+                council = Organisation.objects.get(gss_code=change.gss_code)
+                self.assertEqual(council.organisation_type, "council")
+                self.assertEqual(council.council_subtype, expected[change.gss_code])
+                self.assertEqual(change.council_subtype, council.council_subtype)
 
-    def test_optional_columns_can_be_omitted_and_header_order_does_not_matter(self):
+    def test_domains_column_can_be_omitted_and_header_order_does_not_matter(self):
         result = self.import_rows([self.row()], headers=tuple(reversed(REQUIRED_HEADERS)))
         self.assertEqual(result.created, 1)
 
     def test_same_file_is_unchanged_on_reimport_including_history(self):
-        domain = AllowedEmailDomain.objects.create(domain="council.gov.uk")
-        row = self.row(**{"Contact email": "contact@council.gov.uk", "Domains": domain.domain})
+        row = self.row(Domains="council.gov.uk")
         self.import_rows([row])
         before = self.snapshot()
         result = self.import_rows([row])
         self.assertEqual((result.created, result.updated, result.unchanged), (0, 0, 1))
         self.assertEqual(self.snapshot(), before)
 
-    def test_rename_matches_gss_code_and_preserves_reference_and_other_fields(self):
-        parent = Organisation.objects.create(name="Parent")
+    def test_rename_matches_gss_code_and_preserves_organisation_id(self):
         organisation = Organisation.objects.create(
-            name="Old Council",
-            gss_code="E06000001",
-            organisation_type="council",
-            parent_organisation=parent,
-            contact_name="Contact",
-            contact_role="Role",
-            contact_email="keep@test.gov.uk",
+            name="Old Council", gss_code="E06000001", organisation_type="council"
         )
-        reference = organisation.reference
         result = self.import_rows([self.row()])
         organisation.refresh_from_db()
         self.assertEqual((result.created, result.updated, result.unchanged), (0, 1, 0))
         self.assertEqual(organisation.name, "Test Council")
-        self.assertEqual(organisation.reference, reference)
-        self.assertEqual(organisation.parent_organisation, parent)
-        self.assertEqual((organisation.contact_name, organisation.contact_role), ("Contact", "Role"))
-        self.assertEqual(organisation.contact_email, "keep@test.gov.uk")
+        self.assertEqual(Organisation.objects.get(gss_code="E06000001").pk, organisation.pk)
         self.assertIn("Name: Old Council → Test Council.", result.changes[0].details)
 
-    def test_nonblank_contact_email_replaces_existing_value_and_change_report_is_masked(self):
-        self.import_rows([self.row(**{"Contact email": "old@test.gov.uk"})])
-        result = self.import_rows([self.row(**{"Contact email": "new@test.gov.uk"})])
-        self.assertEqual(result.updated, 1)
-        self.assertEqual(Organisation.objects.get().contact_email, "new@test.gov.uk")
-        self.assertIn("Contact email: ol***@test.gov.uk → ne***@test.gov.uk.", result.changes[0].details)
-
-    def test_blank_optional_values_preserve_email_primary_domain_and_retired_links(self):
-        self.import_rows([self.row(**{"Contact email": "keep@test.gov.uk"})])
+    def test_blank_domains_preserve_primary_domain_and_retired_links(self):
+        self.import_rows([self.row()])
         organisation = Organisation.objects.get()
         primary = OrganisationEmailDomain.objects.create(
             organisation=organisation,
@@ -128,108 +120,152 @@ class OrganisationImporterTest(TestCase):
             status="retired",
         )
         before = self.snapshot()
-        result = self.import_rows([self.row(**{"Contact email": "   ", "Domains": "  "})])
-        self.assertEqual(result.unchanged, 1)
-        self.assertEqual(self.snapshot(), before)
+        for row, headers in ((self.row(Domains="  "), CSV_HEADERS), (self.row(), REQUIRED_HEADERS)):
+            with self.subTest(headers=headers):
+                result = self.import_rows([row], headers=headers)
+                self.assertEqual(result.unchanged, 1)
+                self.assertEqual(self.snapshot(), before)
         self.assertEqual(set(organisation.email_domain_links.values_list("pk", flat=True)), {primary.pk, retired.pk})
 
-    def test_shared_domains_are_normalised_added_once_and_linked_to_both_councils(self):
-        AllowedEmailDomain.objects.create(domain="shared.gov.uk")
+    def test_new_shared_domains_are_normalised_created_once_and_linked_to_both_councils(self):
         rows = [
             self.row(Domains=" Shared.GOV.UK.;shared.gov.uk "),
             self.row(**{"Organisation": "Other Council", "GSS code": "E06000002", "Domains": "shared.gov.uk"}),
         ]
-        self.import_rows(rows)
-        self.assertEqual(AllowedEmailDomain.objects.count(), 1)
+        result = self.import_rows(rows)
+        self.assertEqual(result.created, 2)
+        self.assertEqual(list(AllowedEmailDomain.objects.values_list("domain", flat=True)), ["shared.gov.uk"])
+        self.assertEqual(AllowedEmailDomain.history.count(), 1)
         self.assertEqual(OrganisationEmailDomain.objects.count(), 2)
         self.assertFalse(OrganisationEmailDomain.objects.filter(is_primary=True).exists())
+        self.assertTrue(AllowedEmailDomain.allows_email("person@shared.gov.uk"))
+        before = self.snapshot()
         self.assertEqual(self.import_rows(rows).unchanged, 2)
-        self.assertEqual(OrganisationEmailDomain.objects.count(), 2)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_existing_allowed_domains_are_linked_without_duplicate_domain_history(self):
+        domain = AllowedEmailDomain.objects.create(domain="existing.gov.uk")
+        before = domain.history.count()
+        self.import_rows([self.row(Domains=domain.domain)])
+        self.assertEqual(OrganisationEmailDomain.objects.get().domain, domain)
+        self.assertEqual(domain.history.count(), before)
+
+    def test_internationalised_domains_use_the_same_canonical_form_as_admin(self):
+        self.import_rows([self.row(Domains="BÜCHER.gov.uk.;xn--bcher-kva.gov.uk")])
+        self.assertEqual(list(AllowedEmailDomain.objects.values_list("domain", flat=True)), ["xn--bcher-kva.gov.uk"])
+        self.assertEqual(OrganisationEmailDomain.objects.count(), 1)
 
     def test_domains_are_additive_and_domain_only_change_counts_as_updated(self):
-        first = AllowedEmailDomain.objects.create(domain="first.gov.uk")
-        second = AllowedEmailDomain.objects.create(domain="second.gov.uk")
-        self.import_rows([self.row(Domains=first.domain)])
-        result = self.import_rows([self.row(Domains=second.domain)])
+        self.import_rows([self.row(Domains="first.gov.uk")])
+        result = self.import_rows([self.row(Domains="second.gov.uk")])
         self.assertEqual((result.created, result.updated, result.unchanged), (0, 1, 0))
-        self.assertEqual(set(Organisation.objects.get().allowed_email_domains.all()), {first, second})
-
-    def test_unknown_domains_require_approval_and_never_change_authentication_allowlist(self):
-        before = self.snapshot()
-        issues = self.errors([self.row(Domains="unapproved.gov.uk")])
-        self.assertTrue(any("not approved" in issue.message for issue in issues))
-        self.assertEqual(self.snapshot(), before)
-        self.assertFalse(AllowedEmailDomain.allows_email("person@unapproved.gov.uk"))
+        self.assertEqual(
+            set(Organisation.objects.get().allowed_email_domains.values_list("domain", flat=True)),
+            {"first.gov.uk", "second.gov.uk"},
+        )
+        self.assertIn("Email domain linked: second.gov.uk.", result.changes[0].details)
 
     def test_retired_domain_link_is_not_silently_reactivated(self):
-        domain = AllowedEmailDomain.objects.create(domain="retired.gov.uk")
         self.import_rows([self.row()])
+        domain = AllowedEmailDomain.objects.create(domain="retired.gov.uk")
         OrganisationEmailDomain.objects.create(organisation=Organisation.objects.get(), domain=domain, status="retired")
         before = self.snapshot()
-        issues = self.errors([self.row(Domains=domain.domain)])
+        issues = self.errors([self.row(Domains=f"new.gov.uk;{domain.domain}")])
         self.assertTrue(any("is retired" in issue.message for issue in issues))
         self.assertEqual(self.snapshot(), before)
 
-    def test_reports_all_invalid_values_before_any_saves(self):
+    def test_all_errors_are_reported_before_any_organisation_domain_or_link_saves(self):
         rows = [
-            self.row(),
+            self.row(Domains="new.gov.uk"),
             self.row(
                 **{
                     "Organisation": "Invalid",
                     "GSS code": "bad",
                     "Type": "Unknown",
-                    "Contact email": "bad",
                     "Domains": "bad_domain;https://bad.gov.uk",
                 }
             ),
             self.row(**{"Organisation": "", "GSS code": "", "Type": ""}),
         ]
         before = self.snapshot()
-        with patch.object(Organisation, "save") as save:
-            issues = self.errors(rows)
-        save.assert_not_called()
+        with patch.object(Organisation, "save") as organisation_save:
+            with patch.object(AllowedEmailDomain, "save") as domain_save:
+                with patch.object(OrganisationEmailDomain, "save") as link_save:
+                    issues = self.errors(rows)
+        for save in (organisation_save, domain_save, link_save):
+            save.assert_not_called()
         row_three = [issue for issue in issues if issue.row_number == 3]
         self.assertTrue(any("valid GSS code" in issue.message for issue in row_three))
         self.assertTrue(any("valid choice" in issue.message for issue in row_three))
-        self.assertTrue(any("valid email address" in issue.message for issue in row_three))
         self.assertEqual(sum(issue.field == "Domains" for issue in row_three), 2)
         self.assertGreaterEqual(sum(issue.row_number == 4 for issue in issues), 3)
         self.assertEqual(self.snapshot(), before)
 
     def test_missing_gss_code_rejects_row(self):
         issues = self.errors([self.row(**{"GSS code": ""})])
-        self.assertTrue(any("must have a GSS code" in issue.message for issue in issues))
+        self.assertTrue(any("Councils must have a GSS code" in issue.message for issue in issues))
 
-    def test_non_council_types_are_rejected(self):
-        issues = self.errors([self.row(Type="Other")])
-        self.assertTrue(any("Only Council and Combined authority" in issue.message for issue in issues))
+    def test_non_council_and_removed_type_labels_are_rejected(self):
+        for label in ("MHCLG", "Independent assurer", "Combined authority", "Other", "Local authority", ""):
+            with self.subTest(label=label):
+                issues = self.errors([self.row(Type=label)])
+                self.assertTrue(any(issue.field in {"Type", "Organisation type"} for issue in issues))
+        self.assertFalse(Organisation.objects.exists())
+
+    def test_rejects_non_official_codes_without_creating_domains(self):
+        for code in ("E08000099", "E99000001", "W06000001", "E12000007", "E61000001"):
+            with self.subTest(code=code):
+                issues = self.errors([self.row(**{"GSS code": code, "Domains": "new.gov.uk"})])
+                self.assertTrue(any("not the GSS code" in issue.message for issue in issues))
+        self.assertFalse(Organisation.objects.exists())
+        self.assertFalse(AllowedEmailDomain.objects.exists())
 
     def test_duplicate_gss_codes_and_normalised_names_report_every_affected_row(self):
-        rows = [
-            self.row(),
-            self.row(**{"Organisation": " test   COUNCIL "}),
-            self.row(**{"Organisation": "Third Council"}),
-        ]
-        issues = self.errors(rows)
+        issues = self.errors(
+            [
+                self.row(),
+                self.row(**{"Organisation": " test   COUNCIL "}),
+                self.row(**{"Organisation": "Third Council"}),
+            ]
+        )
         duplicates = [issue for issue in issues if "Duplicate" in issue.message]
         self.assertEqual({issue.row_number for issue in duplicates}, {2, 3, 4})
         self.assertTrue(any("rows 2, 3, 4" in issue.message for issue in duplicates))
         self.assertTrue(any("Duplicate organisation in rows 2, 3" in issue.message for issue in duplicates))
 
-    def test_invalid_row_rolls_back_existing_updates_and_new_records(self):
+    def test_invalid_row_prevents_existing_updates_new_councils_and_new_domains(self):
         self.import_rows([self.row()])
         before = self.snapshot()
         self.errors(
             [
-                self.row(**{"Organisation": "Renamed Council"}),
+                self.row(**{"Organisation": "Renamed Council", "Domains": "new.gov.uk"}),
                 self.row(**{"Organisation": "New Council", "GSS code": "E06000002"}),
                 self.row(**{"Organisation": "Invalid Council", "GSS code": "bad"}),
             ]
         )
         self.assertEqual(self.snapshot(), before)
 
-    def test_mid_save_failure_rolls_back_organisations_domain_links_and_history(self):
-        domain = AllowedEmailDomain.objects.create(domain="council.gov.uk")
+    def test_gss_code_owned_by_any_non_council_record_blocks_the_entire_import(self):
+        for organisation_type in ("mhclg", "independent-assurer", None):
+            with self.subTest(organisation_type=organisation_type):
+                existing = Organisation.objects.create(
+                    name="Existing Body", organisation_type=organisation_type, gss_code="E06000002"
+                )
+                before = self.snapshot()
+                issues = self.errors(
+                    [
+                        self.row(Domains="new.gov.uk"),
+                        self.row(**{"Organisation": "Attempted Rename", "GSS code": existing.gss_code}),
+                    ]
+                )
+                self.assertTrue(
+                    any(issue.row_number == 3 and "Only existing Council records" in issue.message for issue in issues)
+                )
+                self.assertEqual(self.snapshot(), before)
+                existing.delete()
+
+    def test_mid_save_failure_rolls_back_councils_new_domains_links_and_all_history(self):
+        self.import_rows([self.row()])
         before = self.snapshot()
         original_save = OrganisationEmailDomain.save
 
@@ -241,10 +277,23 @@ class OrganisationImporterTest(TestCase):
         with patch.object(OrganisationEmailDomain, "save", new=fail_second_link):
             issues = self.errors(
                 [
-                    self.row(Domains=domain.domain),
-                    self.row(**{"Organisation": "Second Council", "GSS code": "E06000002", "Domains": domain.domain}),
+                    self.row(**{"Organisation": "Renamed Council", "Domains": "shared.gov.uk;first.gov.uk"}),
+                    self.row(
+                        **{
+                            "Organisation": "Second Council",
+                            "GSS code": "E06000002",
+                            "Domains": "shared.gov.uk;second.gov.uk",
+                        }
+                    ),
                 ]
             )
+        self.assertTrue(any("Nothing was saved" in issue.message for issue in issues))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_domain_write_failure_rolls_back_preceding_organisation_write(self):
+        before = self.snapshot()
+        with patch.object(AllowedEmailDomain, "save", side_effect=IntegrityError("Sensitive detail")):
+            issues = self.errors([self.row(Domains="new.gov.uk")])
         self.assertTrue(any("Nothing was saved" in issue.message for issue in issues))
         self.assertEqual(self.snapshot(), before)
 
@@ -255,24 +304,22 @@ class OrganisationImporterTest(TestCase):
         self.assertNotIn("private.person@test.gov.uk", " ".join(issue.message for issue in issues))
         self.assertEqual(self.snapshot(), before)
 
-    def test_debug_sql_logs_cannot_expose_imported_emails_or_history_values(self):
+    def test_debug_sql_logs_cannot_expose_email_addresses_even_in_a_name(self):
         email = "private.person@test.gov.uk"
         with self.settings(DEBUG=True):
             with self.assertLogs("django.db.backends", level="DEBUG") as captured:
-                self.import_rows([self.row(**{"Contact email": email})])
-        self.assertEqual(Organisation.objects.get().contact_email, email)
-        self.assertNotIn(email, " ".join(captured.output))
+                self.import_rows([self.row(**{"Organisation": email})])
+        self.assertEqual(Organisation.objects.get().name, email)
         for record in captured.records:
             self.assertNotIn(email, repr(record.__dict__))
 
-    def test_header_errors_name_missing_unexpected_and_legacy_columns_together(self):
-        headers = ("Organisation", "Type", "Unexpected", *LEGACY_HEADERS)
-        row = {"Organisation": "Test Council", "Type": "Council"}
-        issues = self.errors([row], headers=headers)
+    def test_header_errors_name_missing_unexpected_and_unsupported_columns_together(self):
+        headers = ("Organisation", "Type", "Organisation ID", *UNSUPPORTED_HEADERS)
+        issues = self.errors([{"Organisation": "Test Council", "Type": "Council"}], headers=headers)
         messages = " ".join(issue.message for issue in issues)
         self.assertIn("Missing required columns: GSS code.", messages)
-        self.assertIn("Unexpected columns: Unexpected.", messages)
-        self.assertIn(f"Unsupported legacy columns: {', '.join(LEGACY_HEADERS)}.", messages)
+        self.assertIn("Unexpected columns: Organisation ID.", messages)
+        self.assertIn(f"Unsupported columns: {', '.join(UNSUPPORTED_HEADERS)}.", messages)
         self.assertIn(f"Expected CSV schema: {', '.join(CSV_HEADERS)}.", messages)
 
     def test_duplicate_headers_are_rejected(self):
@@ -310,47 +357,67 @@ class OrganisationImporterTest(TestCase):
             any(issue.row_number == 4 and "valid GSS" in issue.message for issue in caught.exception.issues)
         )
 
-    def test_existing_organisation_without_gss_is_reported_not_automatically_matched(self):
-        existing = Organisation.objects.create(name="Test Council", contact_email="keep@test.gov.uk")
+    def test_existing_council_without_gss_is_reported_not_automatically_matched(self):
+        existing = self.legacy_council("Test Council")
         before = self.snapshot()
         issues = self.errors([self.row()])
-        candidates = [candidate for issue in issues for candidate in issue.candidates]
-        self.assertEqual([candidate.pk for candidate in candidates], [existing.pk])
+        self.assertEqual([candidate.pk for issue in issues for candidate in issue.candidates], [existing.pk])
         self.assertEqual(self.snapshot(), before)
 
-    def test_ambiguous_normalised_name_matches_report_all_candidates(self):
-        first = Organisation.objects.create(name="Test Council")
-        second = Organisation.objects.create(name="test  council")
+    def test_ambiguous_normalised_name_matches_report_all_council_candidates(self):
+        first = self.legacy_council("Test Council")
+        second = self.legacy_council("test  council")
         issues = self.errors([self.row()])
         self.assertEqual({candidate.pk for issue in issues for candidate in issue.candidates}, {first.pk, second.pk})
 
-    def test_shared_domains_report_potential_renamed_organisations_without_merging(self):
+    def test_shared_domains_report_potential_renamed_councils_without_merging(self):
         domain = AllowedEmailDomain.objects.create(domain="shared.gov.uk")
-        organisations = [Organisation.objects.create(name=name) for name in ("Old Council", "Another Council")]
-        for organisation in organisations:
-            OrganisationEmailDomain.objects.create(organisation=organisation, domain=domain)
+        councils = [self.legacy_council(name) for name in ("Old Council", "Another Council")]
+        for council in councils:
+            OrganisationEmailDomain.objects.create(organisation=council, domain=domain)
         before = self.snapshot()
         issues = self.errors([self.row(Domains=domain.domain)])
         self.assertEqual(
-            {candidate.pk for issue in issues for candidate in issue.candidates}, {org.pk for org in organisations}
+            {candidate.pk for issue in issues for candidate in issue.candidates}, {org.pk for org in councils}
         )
         self.assertEqual(self.snapshot(), before)
 
+    def test_shared_domains_with_non_council_or_unclassified_records_do_not_block_creation(self):
+        domain = AllowedEmailDomain.objects.create(domain="shared.gov.uk")
+        for organisation_type in ("mhclg", "independent-assurer", None):
+            organisation = Organisation.objects.create(
+                name=f"Existing {organisation_type}", organisation_type=organisation_type
+            )
+            OrganisationEmailDomain.objects.create(organisation=organisation, domain=domain)
+        result = self.import_rows([self.row(Domains=domain.domain)])
+        self.assertEqual(result.created, 1)
+        self.assertEqual(result.missing_organisations, [])
+        self.assertEqual(OrganisationEmailDomain.objects.count(), 4)
+
+    def test_name_conflict_with_non_council_is_reported_without_reconciliation_or_reclassification(self):
+        Organisation.objects.create(name="TEST  Council", organisation_type="mhclg")
+        before = self.snapshot()
+        issues = self.errors([self.row()])
+        self.assertFalse(any(issue.candidates for issue in issues))
+        self.assertTrue(any("name belongs to another organisation" in issue.message for issue in issues))
+        self.assertEqual(self.snapshot(), before)
+
     def test_conflicting_name_does_not_replace_existing_gss_code(self):
-        organisation = Organisation.objects.create(
-            name="Test Council", gss_code="E06000002", organisation_type="council"
-        )
+        Organisation.objects.create(name="Test Council", gss_code="E06000002", organisation_type="council")
         before = self.snapshot()
         issues = self.errors([self.row()])
         self.assertTrue(any("different GSS code" in issue.message for issue in issues))
         self.assertEqual(self.snapshot(), before)
-        organisation.refresh_from_db()
-        self.assertEqual(organisation.gss_code, "E06000002")
 
-    def test_counts_and_reconciliation_list_include_all_existing_organisations_missing_from_file(self):
+    def test_counts_and_absence_list_include_only_councils_including_combined_and_no_code(self):
         first, second = self.row(), self.row(**{"Organisation": "Second Council", "GSS code": "E06000002"})
         self.import_rows([first, second])
-        missing = Organisation.objects.create(name="Legacy Without Code")
+        missing = self.legacy_council("Legacy Council Without Code")
+        combined = Organisation.objects.create(
+            name="Missing Combined Authority", organisation_type="council", gss_code="E47000001"
+        )
+        for organisation_type in ("mhclg", "independent-assurer", None):
+            Organisation.objects.create(name=f"Absent {organisation_type}", organisation_type=organisation_type)
         result = self.import_rows(
             [
                 first,
@@ -359,11 +426,11 @@ class OrganisationImporterTest(TestCase):
             ]
         )
         self.assertEqual((result.created, result.updated, result.unchanged), (1, 1, 1))
-        self.assertEqual([organisation.pk for organisation in result.missing_organisations], [missing.pk])
+        self.assertEqual({organisation.pk for organisation in result.missing_organisations}, {missing.pk, combined.pk})
 
-    def test_rename_cannot_collide_with_a_normalised_legacy_name_without_gss(self):
+    def test_rename_cannot_collide_with_a_normalised_legacy_council_name_without_gss(self):
         Organisation.objects.create(name="Old Council", gss_code="E06000001", organisation_type="council")
-        Organisation.objects.create(name="TEST  Council")
+        self.legacy_council("TEST  Council")
         before = self.snapshot()
         issues = self.errors([self.row()])
         self.assertTrue(any("name belongs to another organisation" in issue.message for issue in issues))
@@ -375,12 +442,15 @@ class OrganisationImporterTest(TestCase):
         for changes, form_data in (
             ({"GSS code": "bad"}, {"gss_code": "bad"}),
             ({"GSS code": ""}, {"gss_code": ""}),
-            ({"Contact email": "bad"}, {"contact_email": "bad"}),
+            ({"GSS code": "E08000099"}, {"gss_code": "E08000099"}),
+            ({"Type": ""}, {"organisation_type": ""}),
+            ({"Type": "Unknown"}, {"organisation_type": "Unknown"}),
             ({"Organisation": "x" * 256}, {"name": "x" * 256}),
         ):
             with self.subTest(changes=changes):
-                data = {"name": "Test Council", "gss_code": "E06000001", "organisation_type": "council", **form_data}
-                form = form_class(data=data)
+                form = form_class(
+                    data={"name": "Test Council", "gss_code": "E06000001", "organisation_type": "council", **form_data}
+                )
                 self.assertFalse(form.is_valid())
                 messages = [issue.message for issue in self.errors([self.row(**changes)])]
                 for errors in form.errors.values():
@@ -395,7 +465,6 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
             name="Old Council", gss_code="E06000001", organisation_type="council"
         )
         initial_history_count = organisation.history.count()
-        AllowedEmailDomain.objects.create(domain="council.gov.uk")
         attempts = [Event(), Event()]
 
         def run_import(attempt):
@@ -409,9 +478,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
                     cursor.execute("SET lock_timeout = '15s'")
                 with connection.execute_wrapper(track_lock):
                     return import_organisations(
-                        BytesIO(
-                            b"Organisation,GSS code,Type,Domains\nRenamed Council,E06000001,Council,council.gov.uk\n"
-                        ),
+                        BytesIO(b"Organisation,GSS code,Type,Domains\nRenamed Council,E06000001,Council,new.gov.uk\n"),
                         user=user,
                     )
             finally:
@@ -423,12 +490,46 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
                 futures = [executor.submit(run_import, attempt) for attempt in attempts]
                 attempted_locks = [attempt.wait(timeout=5) for attempt in attempts]
             results = [future.result(timeout=20) for future in futures]
-
         self.assertEqual(attempted_locks, [True, True])
         self.assertEqual(sum(result.updated for result in results), 1)
         self.assertEqual(sum(result.unchanged for result in results), 1)
         self.assertEqual(Organisation.objects.count(), 1)
         self.assertEqual(Organisation.objects.get().name, "Renamed Council")
+        self.assertEqual(AllowedEmailDomain.objects.count(), 1)
+        self.assertEqual(AllowedEmailDomain.history.count(), 1)
         self.assertEqual(OrganisationEmailDomain.objects.count(), 1)
         self.assertEqual(organisation.history.count(), initial_history_count + 1)
         self.assertEqual(OrganisationEmailDomain.history.count(), 1)
+
+    def test_concurrent_new_councils_can_share_a_new_domain_without_duplicate_allowlist_entries(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        barrier = Barrier(2)
+        original_save_domain = organisation_importer._save_domain
+
+        def save_after_both_imports_reach_the_new_domain(domain, user, row_number):
+            barrier.wait(timeout=15)
+            return original_save_domain(domain, user, row_number)
+
+        def run_import(code):
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '15s'")
+                return import_organisations(
+                    BytesIO(
+                        f"Organisation,GSS code,Type,Domains\nCouncil {code},{code},Council,shared.gov.uk\n".encode()
+                    ),
+                    user=user,
+                )
+            finally:
+                connections.close_all()
+
+        with patch.object(organisation_importer, "_save_domain", new=save_after_both_imports_reach_the_new_domain):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(run_import, code) for code in ("E06000001", "E06000002")]
+                results = [future.result(timeout=30) for future in futures]
+        self.assertEqual(sum(result.created for result in results), 2)
+        self.assertEqual(Organisation.objects.count(), 2)
+        self.assertEqual(AllowedEmailDomain.objects.count(), 1)
+        self.assertEqual(AllowedEmailDomain.history.count(), 1)
+        self.assertEqual(OrganisationEmailDomain.objects.count(), 2)
+        self.assertEqual(OrganisationEmailDomain.history.count(), 2)

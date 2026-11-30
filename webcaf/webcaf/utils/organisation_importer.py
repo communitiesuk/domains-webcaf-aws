@@ -1,8 +1,9 @@
 """Validate a council CSV completely, then apply it in one transaction.
 
-The agreed CSV schema is defined by CSV_HEADERS below. New authentication
-allowlist entries deliberately require approval in Admin until the dataset
-domain approval policy is agreed.
+The agreed CSV schema is defined by CSV_HEADERS below. Domains in an upload
+must come from an approved dataset: creating an allowed email domain changes
+sign-in eligibility. Dataset sign-off is an operational prerequisite, not
+something that can be inferred from the presence of a domain in the file.
 """
 
 import csv
@@ -17,12 +18,12 @@ from django.forms.models import model_to_dict
 
 from webcaf.webcaf.forms.organisation import OrganisationAdminForm
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
-from webcaf.webcaf.utils import mask_email
 
 REQUIRED_HEADERS = ("Organisation", "GSS code", "Type")
-OPTIONAL_HEADERS = ("Contact email", "Domains")
+OPTIONAL_HEADERS = ("Domains",)
 CSV_HEADERS = REQUIRED_HEADERS + OPTIONAL_HEADERS
 LEGACY_HEADERS = ("Reference", "Lead Government Department", *(f"Email{number}" for number in range(1, 7)))
+UNSUPPORTED_HEADERS = ("Contact email", *LEGACY_HEADERS)
 MAX_CSV_BYTES = 5 * 1024 * 1024
 
 
@@ -54,7 +55,6 @@ class CouncilRow:
     name: str
     gss_code: str
     type_label: str
-    contact_email: str
     domains: tuple[str, ...]
 
 
@@ -63,6 +63,7 @@ class OrganisationChange:
     pk: int
     name: str
     gss_code: str
+    council_subtype: str | None
     action: str
     details: list[str]
 
@@ -92,12 +93,12 @@ def _normalise_name(name):
 def _header_issues(headers):
     issues = []
     missing = [header for header in REQUIRED_HEADERS if header not in headers]
-    unsupported = list(dict.fromkeys(header for header in headers if header in LEGACY_HEADERS))
-    unexpected = list(dict.fromkeys(header for header in headers if header not in (*CSV_HEADERS, *LEGACY_HEADERS)))
+    unsupported = list(dict.fromkeys(header for header in headers if header in UNSUPPORTED_HEADERS))
+    unexpected = list(dict.fromkeys(header for header in headers if header not in (*CSV_HEADERS, *UNSUPPORTED_HEADERS)))
     duplicates = list(dict.fromkeys(header for header in headers if headers.count(header) > 1))
     for label, columns in (
         ("Missing required columns", missing),
-        ("Unsupported legacy columns", unsupported),
+        ("Unsupported columns", unsupported),
         ("Unexpected columns", unexpected),
         ("Duplicate columns", duplicates),
     ):
@@ -142,7 +143,6 @@ def _read_rows(upload):
                     name=row.get("Organisation", "").strip(),
                     gss_code=row.get("GSS code", "").strip(),
                     type_label=row.get("Type", "").strip(),
-                    contact_email=row.get("Contact email", "").strip(),
                     domains=domains,
                 )
             )
@@ -189,7 +189,7 @@ def _validate_domains(row, issues):
 def _reconciliation_candidates(row, domains, organisations, links):
     candidates = []
     for organisation in organisations:
-        if organisation.gss_code:
+        if organisation.organisation_type != "council" or organisation.gss_code:
             continue
         reasons = []
         if _normalise_name(organisation.name) == _normalise_name(row.name):
@@ -205,8 +205,6 @@ def _organisation_form(row, existing, form_class, issues):
     instance = copy(existing) if existing else Organisation()
     data = model_to_dict(instance, fields=form_class.base_fields)
     data.update(name=row.name, gss_code=row.gss_code, organisation_type=Organisation.get_type_id(row.type_label))
-    if row.contact_email:
-        data["contact_email"] = row.contact_email
     # Feed unknown types to the actual form to retain its standard choice error.
     if row.type_label and data["organisation_type"] is None:
         data["organisation_type"] = row.type_label
@@ -217,11 +215,12 @@ def _organisation_form(row, existing, form_class, issues):
             issues.extend(ImportIssue(row.number, label, str(error)) for error in errors)
     if not row.gss_code and not form.errors.get("__all__"):
         issues.append(ImportIssue(row.number, "GSS code", "A GSS code is required for every council import row."))
-    council_types = Organisation.GSS_CODE_REQUIRED_ORGANISATION_TYPES
-    if not row.type_label:
-        issues.append(ImportIssue(row.number, "Type", "An organisation type is required."))
-    elif Organisation.get_type_id(row.type_label) not in council_types and not form.errors.get("organisation_type"):
-        issues.append(ImportIssue(row.number, "Type", "Only Council and Combined authority types can be imported."))
+    if not form.errors.get("organisation_type") and Organisation.get_type_id(row.type_label) != "council":
+        issues.append(
+            ImportIssue(
+                row.number, "Type", "Only Council rows can be imported. Combined authorities must also use Council."
+            )
+        )
     return form.instance
 
 
@@ -231,16 +230,6 @@ def _change_details(existing, organisation):
     details = []
     if existing.name != organisation.name:
         details.append(f"Name: {existing.name} → {organisation.name}.")
-    if existing.organisation_type != organisation.organisation_type:
-        details.append(
-            f"Type: {existing.get_organisation_type_display() or 'not set'} → "
-            f"{organisation.get_organisation_type_display()}."
-        )
-    if existing.contact_email != organisation.contact_email:
-        details.append(
-            f"Contact email: {mask_email(existing.contact_email or '') or 'not set'} → "
-            f"{mask_email(organisation.contact_email or '') or 'not set'}."
-        )
     return details
 
 
@@ -249,6 +238,16 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
     planned = []
     for row in rows:
         existing = by_gss.get(row.gss_code)
+        if existing is not None and existing.organisation_type != "council":
+            issues.append(
+                ImportIssue(
+                    row.number,
+                    "GSS code",
+                    f"This code belongs to organisation ID {existing.pk} with type "
+                    f"{existing.get_organisation_type_display() or 'not set'}. Only existing Council records can be "
+                    "updated. Resolve the conflict explicitly in Django Admin outside the importer.",
+                )
+            )
         domain_names = _validate_domains(row, issues)
         organisation = _organisation_form(row, existing, form_class, issues)
         if existing is None:
@@ -258,7 +257,7 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
                     ImportIssue(
                         row.number,
                         "Reconciliation",
-                        "Potential existing organisation without a GSS code. Review the candidates and explicitly "
+                        "Potential existing Council record without a GSS code. Review the candidates and explicitly "
                         "set the confirmed organisation's GSS code in Django Admin before re-uploading. "
                         "If all candidates are different organisations, explicitly add the new organisation in Admin "
                         "after review, then re-upload. Admin history records either decision. "
@@ -269,9 +268,7 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
         conflicting_names = [
             other
             for other in organisations
-            if other.pk != organisation.pk
-            and (other.gss_code or existing is not None)
-            and _normalise_name(other.name) == _normalise_name(row.name)
+            if other.pk != organisation.pk and _normalise_name(other.name) == _normalise_name(row.name)
         ]
         if conflicting_names:
             issues.append(
@@ -286,17 +283,10 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
         new_domains = []
         existing_links = links.get(organisation.pk, {})
         for name in domain_names:
-            domain = domains.get(name)
-            if domain is None:
-                issues.append(
-                    ImportIssue(
-                        row.number,
-                        "Domains",
-                        f"Domain {name} is not approved. An authorised domain administrator must approve it in "
-                        "Allowed email domains before import. Automatic allowlisting awaits the CS-458 approval policy.",
-                    )
-                )
-            elif name not in existing_links:
+            # Share the same unsaved instance across rows so each canonical domain
+            # is created once, after the entire file has passed validation.
+            domain = domains.setdefault(name, AllowedEmailDomain(domain=name))
+            if name not in existing_links:
                 new_domains.append(domain)
                 details.append(f"Email domain linked: {name}.")
             elif existing_links[name].status == OrganisationEmailDomain.Status.RETIRED:
@@ -309,9 +299,28 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
     return planned
 
 
+def _save_domain(domain, user, row_number):
+    if domain.pk is not None:
+        return domain
+    try:
+        with transaction.atomic():
+            domain._history_user = user
+            domain._change_reason = f"Council CSV import, row {row_number}"
+            domain.save()
+    except (IntegrityError, ValidationError):
+        # A concurrent import or domain administrator may have created it since
+        # preflight. The savepoint rolls back any partial write and its history.
+        existing = AllowedEmailDomain.objects.filter(domain=domain.domain).first()
+        if existing is None:
+            raise
+        return existing
+    return domain
+
+
 def _save_plan(planned, organisations, user):
     result = ImportResult()
     imported_ids = set()
+    saved_domains = {}
     for plan in planned:
         organisation = plan.organisation
         if plan.is_new or plan.details:
@@ -319,6 +328,9 @@ def _save_plan(planned, organisations, user):
             organisation._change_reason = f"Council CSV import, row {plan.row.number}"
             organisation.save()
         for domain in plan.domains_to_link:
+            if domain.domain not in saved_domains:
+                saved_domains[domain.domain] = _save_domain(domain, user, plan.row.number)
+            domain = saved_domains[domain.domain]
             link = OrganisationEmailDomain(organisation=organisation, domain=domain)
             link._history_user = user
             link._change_reason = f"Council CSV import, row {plan.row.number}"
@@ -335,10 +347,21 @@ def _save_plan(planned, organisations, user):
             action = "Unchanged"
         imported_ids.add(organisation.pk)
         result.changes.append(
-            OrganisationChange(organisation.pk, organisation.name, organisation.gss_code, action, plan.details)
+            OrganisationChange(
+                organisation.pk,
+                organisation.name,
+                organisation.gss_code,
+                organisation.council_subtype,
+                action,
+                plan.details,
+            )
         )
     result.missing_organisations = sorted(
-        (organisation for organisation in organisations if organisation.pk not in imported_ids),
+        (
+            organisation
+            for organisation in organisations
+            if organisation.organisation_type == "council" and organisation.pk not in imported_ids
+        ),
         key=lambda organisation: organisation.name.casefold(),
     )
     return result
@@ -365,7 +388,7 @@ def import_organisations(upload, *, user, form_class=OrganisationAdminForm):
             return _save_plan(planned, organisations, user)
     except (IntegrityError, ValidationError):
         # Do not include the exception or traceback: PostgreSQL may include a
-        # complete failing row, including its contact email, in the detail.
+        # complete failing row, potentially including personal data, in the detail.
         raise OrganisationImportError(
             [
                 ImportIssue(
