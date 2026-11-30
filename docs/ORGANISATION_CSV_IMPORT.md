@@ -54,6 +54,8 @@ A new GSS code identifies a possible new council, subject to the reconciliation 
 or names in a file reject the entire import. Name comparison for duplicate detection and reconciliation ignores case
 and repeated whitespace. Name conflicts with other organisations are rejected. Each proposed organisation is
 validated by the same form as Django Admin, including the official GSS code list, name length and uniqueness.
+The shared Admin/import form also rejects names matching another record after this normalisation, while allowing
+the current record to retain its own name or change its display capitalisation/spacing.
 
 ## Domain imports and sign-in eligibility
 
@@ -109,11 +111,22 @@ outside the importer.
 The complete file is validated before any organisation, allowed domain or domain link is saved. All detected row
 problems are shown together. Database-dependent checks and writes run in one transaction. A PostgreSQL
 transaction-scoped advisory lock serialises CSV imports, including imports of previously unseen GSS codes or domains.
+Name-scoped advisory locks coordinate the importer with organisation Admin creates and renames. The importer locks
+all uploaded destination names in a stable order before reading organisation data or taking row locks; Admin takes
+the same name lock during form validation and holds it through the POST transaction. Conflicts are checked after
+any name-lock wait, so concurrent Admin writes cannot introduce a case/whitespace-equivalent name between the
+import's name check and save. Different names do not share a global Admin lock.
+Admin history restores use the same form inside a transaction and cannot bypass these checks.
+
 Organisation, domain and link row locks are limited to matched records, name-conflict/reconciliation candidates and
 the supplied domains and relevant links, in that order. Unrelated Admin edits do not acquire the import lock and are
 not blocked by blanket row locks. Organisation data and links are refreshed after lock waits; uniqueness constraints
 protect against conflicting new records from other writers. Absence reporting is a point-in-time view, not a lock on
 all absent councils.
+
+This name-conflict guarantee applies to the CSV importer and Django Admin, not arbitrary SQL, bulk writes or
+standalone form validation outside a transaction. Any new organisation-writing entrypoint must use the same name
+locks and revalidation in a transaction; no database-wide normalised-name constraint or data cleanup is introduced.
 
 A validation, lock or persistence failure rolls back the whole import, including newly created domains, links,
 councils and their history. Database sequences may advance even when their transaction is rolled back.

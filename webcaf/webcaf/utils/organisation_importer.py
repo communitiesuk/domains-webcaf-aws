@@ -19,6 +19,7 @@ from django.forms.models import model_to_dict
 
 from webcaf.webcaf.forms.organisation import OrganisationAdminForm
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
+from webcaf.webcaf.utils.organisation_names import lock_organisation_names, normalise_organisation_name
 
 REQUIRED_HEADERS = ("Organisation", "GSS code", "Type")
 OPTIONAL_HEADERS = ("Domains",)
@@ -85,10 +86,6 @@ class PlannedOrganisation:
     is_new: bool
     details: list[str]
     domains_to_link: list[AllowedEmailDomain]
-
-
-def _normalise_name(name):
-    return " ".join(name.split()).casefold()
 
 
 def _header_issues(headers):
@@ -158,7 +155,7 @@ def _duplicate_issues(rows):
     issues = []
     for attribute, label, normalise in (
         ("gss_code", "GSS code", str),
-        ("name", "Organisation", _normalise_name),
+        ("name", "Organisation", normalise_organisation_name),
     ):
         occurrences = defaultdict(list)
         for row in rows:
@@ -193,7 +190,7 @@ def _reconciliation_candidates(row, domains, organisations, links):
         if organisation.organisation_type != "council" or organisation.gss_code:
             continue
         reasons = []
-        if _normalise_name(organisation.name) == _normalise_name(row.name):
+        if normalise_organisation_name(organisation.name) == normalise_organisation_name(row.name):
             reasons.append("matching name")
         if set(domains) & links.get(organisation.pk, {}).keys():
             reasons.append("shared email domain (not proof of identity)")
@@ -269,7 +266,8 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
         conflicting_names = [
             other
             for other in organisations
-            if other.pk != organisation.pk and _normalise_name(other.name) == _normalise_name(row.name)
+            if other.pk != organisation.pk
+            and normalise_organisation_name(other.name) == normalise_organisation_name(row.name)
         ]
         if conflicting_names:
             issues.append(
@@ -375,14 +373,17 @@ def _lock_import_state(rows):
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x57434146, 1])
 
+    # Admin uses the same destination-name locks. Take the entire batch before
+    # reading organisations or locking rows, including names not yet in the DB.
+    lock_organisation_names(row.name for row in rows)
     codes = {row.gss_code for row in rows if row.gss_code}
-    names = {_normalise_name(row.name) for row in rows}
+    names = {normalise_organisation_name(row.name) for row in rows}
     domain_names = {name for row in rows for name in row.domains}
     organisations = list(Organisation.objects.order_by("pk"))
     relevant_ids = {
         organisation.pk
         for organisation in organisations
-        if organisation.gss_code in codes or _normalise_name(organisation.name) in names
+        if organisation.gss_code in codes or normalise_organisation_name(organisation.name) in names
     }
     legacy_ids = {
         organisation.pk

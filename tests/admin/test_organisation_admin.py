@@ -1,17 +1,25 @@
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
+from threading import Event
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Permission, User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError
-from django.test import RequestFactory, TestCase
+from django.db import IntegrityError, connection, connections
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase
 from django.urls import reverse
 
 from webcaf.webcaf.admin import OrganisationAdmin
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain, UserProfile
-from webcaf.webcaf.utils.organisation_importer import CSV_HEADERS, UNSUPPORTED_HEADERS
+from webcaf.webcaf.utils import organisation_importer
+from webcaf.webcaf.utils.organisation_importer import (
+    CSV_HEADERS,
+    UNSUPPORTED_HEADERS,
+    OrganisationImportError,
+    import_organisations,
+)
 
 
 class OrganisationAdminTest(TestCase):
@@ -92,6 +100,39 @@ class OrganisationAdminTest(TestCase):
                 )
                 self.assertTrue(form.is_valid(), form.errors)
                 self.assertIsNone(form.save().gss_code)
+
+    def test_form_rejects_normalised_name_conflicts_on_creation(self):
+        Organisation.objects.create(name="Test Council", organisation_type="council", gss_code="E06000001")
+        form_class = self.admin.get_form(self.factory.get("/admin/webcaf/organisation/add/"))
+        for name in ("test council", "TEST   Council", "Test\tCouncil", "Test\u00a0Council"):
+            with self.subTest(name=name):
+                form = form_class(data={"name": name, "organisation_type": "council", "gss_code": "E06000002"})
+                self.assertFalse(form.is_valid())
+                self.assertIn("ignoring case and whitespace", str(form.errors["name"]))
+        self.assertEqual(Organisation.objects.count(), 1)
+
+    def test_form_rejects_normalised_name_conflicts_on_rename(self):
+        Organisation.objects.create(name="Test Council", organisation_type="council", gss_code="E06000001")
+        other = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        form_class = self.admin.get_form(self.factory.get("/admin/webcaf/organisation/add/"))
+        form = form_class(
+            data={"name": "test  COUNCIL", "organisation_type": "council", "gss_code": other.gss_code}, instance=other
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("ignoring case and whitespace", str(form.errors["name"]))
+        other.refresh_from_db()
+        self.assertEqual(other.name, "Other Council")
+
+    def test_form_excludes_the_current_record_from_normalised_name_checks(self):
+        council = Organisation.objects.create(name="Test Council", organisation_type="council", gss_code="E06000001")
+        form_class = self.admin.get_form(self.factory.get("/admin/webcaf/organisation/add/"))
+        form = form_class(
+            data={"name": "test  COUNCIL", "organisation_type": "council", "gss_code": council.gss_code},
+            instance=council,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save().pk, council.pk)
+        self.assertEqual(Organisation.objects.count(), 1)
 
 
 class OrganisationAdminCouncilSubtypeTest(TestCase):
@@ -390,3 +431,179 @@ class OrganisationImportPermissionTest(TestCase):
                 self.assertEqual(self.client.get(url).status_code, 302)
             self.assertEqual(self.client.post(self.upload_url).status_code, 302)
         self.assertFalse(Organisation.objects.exists())
+
+
+class OrganisationAdminImportNameConcurrencyTest(TransactionTestCase):
+    content = b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,new.gov.uk\n"
+
+    def setUp(self):
+        self.user = User.objects.create_superuser(username="admin", email="admin@test.gov.uk")
+
+    def run_import(self, lock_attempted=None):
+        def track_lock(execute, sql, params, many, context):
+            if lock_attempted is not None and "pg_advisory_xact_lock" in sql and len(params) == 1:
+                lock_attempted.set()
+            return execute(sql, params, many, context)
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '10s'")
+            with connection.execute_wrapper(track_lock):
+                return import_organisations(SimpleUploadedFile("councils.csv", self.content), user=self.user)
+        finally:
+            connections.close_all()
+
+    def run_admin_post(self, organisation=None, name="test  COUNCIL", lock_attempted=None, history_id=None):
+        def track_lock(execute, sql, params, many, context):
+            if lock_attempted is not None and "pg_advisory_xact_lock" in sql and len(params) == 1:
+                lock_attempted.set()
+            return execute(sql, params, many, context)
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '10s'")
+            client = Client()
+            client.force_login(self.user)
+            if history_id is not None:
+                url = reverse("admin:webcaf_organisation_simple_history", args=[organisation.pk, history_id])
+            elif organisation is not None:
+                url = reverse("admin:webcaf_organisation_change", args=[organisation.pk])
+            else:
+                url = reverse("admin:webcaf_organisation_add")
+            with connection.execute_wrapper(track_lock):
+                return client.post(
+                    url,
+                    {
+                        "name": name,
+                        "organisation_type": "council",
+                        "gss_code": organisation.gss_code if organisation is not None else "E06000002",
+                        "email_domain_links-TOTAL_FORMS": "0",
+                        "email_domain_links-INITIAL_FORMS": "0",
+                        "_save": "Save",
+                    },
+                )
+        finally:
+            connections.close_all()
+
+    def assert_import_wins(self, organisation=None, history_id=None):
+        planned, continue_import, admin_lock_attempted = Event(), Event(), Event()
+        original_plan_rows = organisation_importer._plan_rows
+
+        def pause_after_validation(*args, **kwargs):
+            result = original_plan_rows(*args, **kwargs)
+            planned.set()
+            if not continue_import.wait(timeout=15):
+                raise AssertionError("The paused import was not released.")
+            return result
+
+        with patch.object(organisation_importer, "_plan_rows", new=pause_after_validation):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                imported = executor.submit(self.run_import)
+                try:
+                    self.assertTrue(planned.wait(timeout=5))
+                    admin_post = executor.submit(
+                        self.run_admin_post, organisation, "test  COUNCIL", admin_lock_attempted, history_id
+                    )
+                    self.assertTrue(admin_lock_attempted.wait(timeout=5))
+                    self.assertFalse(admin_post.done())
+                finally:
+                    continue_import.set()
+                self.assertEqual(imported.result(timeout=20).created, 1)
+                response = admin_post.result(timeout=20)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("ignoring case and whitespace", response.context["adminform"].form.errors["name"][0])
+        self.assertEqual(Organisation.objects.filter(name="Test Council").count(), 1)
+        if organisation is None:
+            self.assertEqual(Organisation.objects.count(), 1)
+        else:
+            organisation.refresh_from_db()
+            self.assertEqual(organisation.name, "Other Council")
+
+    def assert_admin_wins(self, organisation=None):
+        validated, continue_admin, import_lock_attempted = Event(), Event(), Event()
+        original_save_model = OrganisationAdmin.save_model
+
+        def pause_before_admin_save(admin, *args, **kwargs):
+            validated.set()
+            if not continue_admin.wait(timeout=15):
+                raise AssertionError("The paused Admin save was not released.")
+            return original_save_model(admin, *args, **kwargs)
+
+        with patch.object(OrganisationAdmin, "save_model", new=pause_before_admin_save):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                admin_post = executor.submit(self.run_admin_post, organisation)
+                try:
+                    self.assertTrue(validated.wait(timeout=5))
+                    imported = executor.submit(self.run_import, import_lock_attempted)
+                    self.assertTrue(import_lock_attempted.wait(timeout=5))
+                    self.assertFalse(imported.done())
+                finally:
+                    continue_admin.set()
+                self.assertEqual(admin_post.result(timeout=20).status_code, 302)
+                with self.assertRaises(OrganisationImportError) as caught:
+                    imported.result(timeout=20)
+        self.assertTrue(any("name" in issue.message.lower() for issue in caught.exception.issues))
+        self.assertFalse(Organisation.objects.filter(gss_code="E06000001").exists())
+        self.assertFalse(AllowedEmailDomain.objects.exists())
+        self.assertFalse(OrganisationEmailDomain.objects.exists())
+        self.assertEqual(Organisation.objects.count(), 1)
+
+    def test_admin_create_waits_for_import_then_rejects_conflicting_name(self):
+        self.assert_import_wins()
+
+    def test_admin_rename_waits_for_import_then_rejects_conflicting_name(self):
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        self.assert_import_wins(council)
+
+    def test_import_waits_for_admin_create_then_rejects_conflicting_name(self):
+        self.assert_admin_wins()
+
+    def test_import_waits_for_admin_rename_then_rejects_conflicting_name(self):
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        self.assert_admin_wins(council)
+
+    def test_admin_history_restore_waits_for_import_then_rejects_conflicting_name(self):
+        council = Organisation.objects.create(name="test  COUNCIL", organisation_type="council", gss_code="E06000002")
+        history_id = council.history.first().history_id
+        council.name = "Other Council"
+        council.save()
+        self.assert_import_wins(council, history_id)
+
+    def test_nonconflicting_admin_history_restore_is_saved_and_audited(self):
+        council = Organisation.objects.create(
+            name="Restored Council", organisation_type="council", gss_code="E06000002"
+        )
+        history_id = council.history.first().history_id
+        council.name = "Other Council"
+        council.save()
+        response = self.run_admin_post(council, "Restored Council", history_id=history_id)
+        self.assertEqual(response.status_code, 302)
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Restored Council")
+        self.assertEqual(council.history.count(), 3)
+        self.assertEqual(council.history.first().history_user, self.user)
+
+    def test_unrelated_admin_rename_completes_while_import_holds_name_locks(self):
+        council = Organisation.objects.create(name="Other Council", organisation_type="council", gss_code="E06000002")
+        planned, continue_import = Event(), Event()
+        original_plan_rows = organisation_importer._plan_rows
+
+        def pause_after_validation(*args, **kwargs):
+            result = original_plan_rows(*args, **kwargs)
+            planned.set()
+            if not continue_import.wait(timeout=15):
+                raise AssertionError("The paused import was not released.")
+            return result
+
+        with patch.object(organisation_importer, "_plan_rows", new=pause_after_validation):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                imported = executor.submit(self.run_import)
+                try:
+                    self.assertTrue(planned.wait(timeout=5))
+                    admin_post = executor.submit(self.run_admin_post, council, "Renamed Other Council")
+                    self.assertEqual(admin_post.result(timeout=5).status_code, 302)
+                finally:
+                    continue_import.set()
+                self.assertEqual(imported.result(timeout=20).created, 1)
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Renamed Other Council")

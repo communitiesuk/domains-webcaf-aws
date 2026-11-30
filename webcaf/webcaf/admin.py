@@ -381,6 +381,12 @@ class OrganisationAdmin(OptionalFieldsAdminMixin, SimpleHistoryAdmin):  # type: 
     readonly_fields = ["council_subtype"]
     inlines = [OrganisationEmailDomainInline]
 
+    @transaction.atomic
+    def history_form_view(self, request, object_id, version_id, extra_context=None):
+        # Unlike Django's change form, simple-history does not otherwise keep
+        # validation and save in one transaction, so its name lock would expire.
+        return super().history_form_view(request, object_id, version_id, extra_context)
+
     def get_formset_kwargs(self, request, obj, inline, prefix):
         kwargs = super().get_formset_kwargs(request, obj, inline, prefix)
         if isinstance(inline, OrganisationEmailDomainInline):
