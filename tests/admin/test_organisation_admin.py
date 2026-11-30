@@ -197,7 +197,10 @@ class OrganisationAdminImportCSVTest(TestCase):
         self.assertContains(response, ", ".join(CSV_HEADERS))
         self.assertContains(response, "managed separately through council onboarding")
         self.assertContains(response, "Only upload approved domains")
-        self.assertContains(response, "The importer does not verify domain approval.")
+        self.assertContains(response, "Dataset approval is an operational check")
+        self.assertContains(response, "webcaf.add_allowedemaildomain")
+        self.assertContains(response, "webcaf.add_organisationemaildomain")
+        self.assertContains(response, "webcaf.change_organisation")
         self.assertContains(response, "Type must be Council, including for combined authorities.")
         response = self.client.get(reverse("admin:import-org-csv-template"))
         self.assertEqual(list(csv.reader(StringIO(response.content.decode()))), [list(CSV_HEADERS)])
@@ -384,8 +387,47 @@ class OrganisationImportPermissionTest(TestCase):
         self.upload_url = reverse("admin:import-org-csv")
         self.template_url = reverse("admin:import-org-csv-template")
 
-    def grant(self, codename):
-        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="webcaf", codename=codename))
+    def grant(self, *codenames):
+        self.user.user_permissions.add(
+            *Permission.objects.filter(content_type__app_label="webcaf", codename__in=codenames)
+        )
+        self.user = User.objects.get(pk=self.user.pk)
+
+    @staticmethod
+    def row(**overrides):
+        return {"Organisation": "Test Council", "GSS code": "E06000001", "Type": "Council", **overrides}
+
+    def post_rows(self, rows):
+        buffer = StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=CSV_HEADERS)
+        writer.writeheader()
+        writer.writerows(rows)
+        return self.client.post(
+            self.upload_url,
+            {"csv_file": SimpleUploadedFile("councils.csv", buffer.getvalue().encode(), content_type="text/csv")},
+        )
+
+    @staticmethod
+    def snapshot():
+        models = (
+            Organisation,
+            Organisation.history.model,
+            AllowedEmailDomain,
+            AllowedEmailDomain.history.model,
+            OrganisationEmailDomain,
+            OrganisationEmailDomain.history.model,
+        )
+        return [list(model.objects.order_by(model._meta.pk.name).values()) for model in models]
+
+    def assert_permission_rejection(self, response, *codenames):
+        self.assertContains(response, "Nothing was saved")
+        self.assertIsNone(response.context["import_result"])
+        issues = response.context["import_issues"]
+        self.assertEqual(len(issues), len(codenames))
+        for codename in codenames:
+            self.assertTrue(
+                any(issue.field == "Permissions" and f"webcaf.{codename}" in issue.message for issue in issues)
+            )
 
     def test_staff_without_add_permission_cannot_open_upload_download_or_execute_import(self):
         for url, method in ((self.upload_url, "get"), (self.upload_url, "post"), (self.template_url, "get")):
@@ -393,25 +435,148 @@ class OrganisationImportPermissionTest(TestCase):
                 self.assertEqual(getattr(self.client, method)(url).status_code, 403)
         self.assertFalse(Organisation.objects.exists())
 
-    def test_add_permission_alone_allows_import_including_new_domains_and_updates(self):
+    def test_add_permission_allows_page_template_and_councils_without_domain_writes(self):
         self.grant("add_organisation")
         self.assertEqual(self.client.get(self.upload_url).status_code, 200)
         self.assertEqual(self.client.get(self.template_url).status_code, 200)
-        for name in ("Council", "Renamed Council"):
-            response = self.client.post(
-                self.upload_url,
-                {
-                    "csv_file": SimpleUploadedFile(
-                        "councils.csv",
-                        f"Organisation,GSS code,Type,Domains\n{name},E06000001,Council,new.gov.uk\n".encode(),
-                    )
-                },
+        response = self.post_rows([self.row()])
+        self.assertContains(response, "1 created, 0 updated, 0 unchanged")
+        self.assertEqual(Organisation.history.first().history_user, self.user)
+        self.assertFalse(AllowedEmailDomain.objects.exists())
+
+    def test_organisation_add_alone_cannot_create_domains_or_links_and_nothing_is_saved(self):
+        self.grant("add_organisation")
+        before = self.snapshot()
+        with (
+            patch.object(Organisation, "save") as organisation_save,
+            patch.object(AllowedEmailDomain, "save") as domain_save,
+            patch.object(OrganisationEmailDomain, "save") as link_save,
+        ):
+            response = self.post_rows(
+                [
+                    self.row(**{"Organisation": "Another Council", "GSS code": "E06000002"}),
+                    self.row(Domains="new.gov.uk"),
+                ]
             )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(Organisation.objects.get(gss_code="E06000001").name, name)
-        self.assertEqual(Organisation.objects.count(), 1)
+        self.assert_permission_rejection(response, "add_allowedemaildomain", "add_organisationemaildomain")
+        self.assertEqual({issue.row_number for issue in response.context["import_issues"]}, {3})
+        for save in (organisation_save, domain_save, link_save):
+            save.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_new_domains_require_domain_add_permission_even_with_link_permission(self):
+        self.grant("add_organisation", "add_organisationemaildomain")
+        before = self.snapshot()
+        response = self.post_rows([self.row(Domains="new.gov.uk")])
+        self.assert_permission_rejection(response, "add_allowedemaildomain")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_new_links_require_link_add_permission_even_with_domain_permission(self):
+        self.grant("add_organisation", "add_allowedemaildomain")
+        before = self.snapshot()
+        response = self.post_rows([self.row(Domains="new.gov.uk")])
+        self.assert_permission_rejection(response, "add_organisationemaildomain")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_new_councils_and_domains_need_add_permissions_but_not_organisation_change(self):
+        self.grant("add_organisation", "add_allowedemaildomain", "add_organisationemaildomain")
+        response = self.post_rows([self.row(Domains="new.gov.uk")])
+        self.assertContains(response, "1 created, 0 updated, 0 unchanged")
+        self.assertFalse(self.user.has_perm("webcaf.change_organisation"))
         self.assertEqual(AllowedEmailDomain.objects.count(), 1)
         self.assertEqual(OrganisationEmailDomain.objects.count(), 1)
+
+    def test_existing_council_updates_require_change_permission_and_reject_the_whole_file(self):
+        self.grant("add_organisation", "add_allowedemaildomain", "add_organisationemaildomain")
+        Organisation.objects.create(name="Old Council", gss_code="E06000001", organisation_type="council")
+        before = self.snapshot()
+        response = self.post_rows(
+            [
+                self.row(**{"Organisation": "Another Council", "GSS code": "E06000002", "Domains": "new.gov.uk"}),
+                self.row(),
+            ]
+        )
+        self.assert_permission_rejection(response, "change_organisation")
+        self.assertEqual(response.context["import_issues"][0].row_number, 3)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_domain_only_updates_to_existing_councils_also_require_change_permission(self):
+        self.grant("add_organisation", "add_organisationemaildomain")
+        Organisation.objects.create(name="Test Council", gss_code="E06000001", organisation_type="council")
+        domain = AllowedEmailDomain.objects.create(domain="existing.gov.uk")
+        before = self.snapshot()
+        response = self.post_rows([self.row(Domains=domain.domain)])
+        self.assert_permission_rejection(response, "change_organisation")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_reusing_a_domain_requires_link_add_but_not_domain_add_or_change_permissions(self):
+        self.grant("add_organisation", "change_organisation", "add_organisationemaildomain")
+        council = Organisation.objects.create(name="Test Council", gss_code="E06000001", organisation_type="council")
+        domain = AllowedEmailDomain.objects.create(domain="existing.gov.uk")
+        domain_history = list(domain.history.values())
+        response = self.post_rows([self.row(Domains=domain.domain)])
+        self.assertContains(response, "0 created, 1 updated, 0 unchanged")
+        link = OrganisationEmailDomain.objects.get(organisation=council, domain=domain)
+        self.assertEqual(link.history.first().history_user, self.user)
+        self.assertEqual(list(domain.history.values()), domain_history)
+        for permission in ("add_allowedemaildomain", "change_allowedemaildomain", "change_organisationemaildomain"):
+            self.assertFalse(self.user.has_perm(f"webcaf.{permission}"))
+
+    def test_unchanged_councils_and_links_need_no_extra_write_permissions_or_history(self):
+        self.grant("add_organisation")
+        council = Organisation.objects.create(name="Test Council", gss_code="E06000001", organisation_type="council")
+        domain = AllowedEmailDomain.objects.create(domain="existing.gov.uk")
+        OrganisationEmailDomain.objects.create(organisation=council, domain=domain)
+        before = self.snapshot()
+        response = self.post_rows([self.row(Domains=domain.domain)])
+        self.assertContains(response, "0 created, 0 updated, 1 unchanged")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_renames_without_domain_writes_need_no_domain_permissions(self):
+        self.grant("add_organisation", "change_organisation")
+        council = Organisation.objects.create(name="Old Council", gss_code="E06000001", organisation_type="council")
+        domain = AllowedEmailDomain.objects.create(domain="existing.gov.uk")
+        OrganisationEmailDomain.objects.create(organisation=council, domain=domain, is_primary=True)
+        link_history = list(OrganisationEmailDomain.history.values())
+        response = self.post_rows([self.row()])
+        self.assertContains(response, "0 created, 1 updated, 0 unchanged")
+        council.refresh_from_db()
+        self.assertEqual(council.name, "Test Council")
+        self.assertEqual(list(OrganisationEmailDomain.history.values()), link_history)
+
+    def test_permitted_non_superuser_imports_mixed_rows_with_domain_and_link_audit_details(self):
+        self.grant("add_organisation", "change_organisation", "add_allowedemaildomain", "add_organisationemaildomain")
+        existing = Organisation.objects.create(name="Old Council", gss_code="E06000001", organisation_type="council")
+        unchanged = Organisation.objects.create(
+            name="Unchanged Council", gss_code="E06000003", organisation_type="council"
+        )
+        response = self.post_rows(
+            [
+                self.row(**{"Organisation": "New Council", "GSS code": "E06000002", "Domains": "shared.gov.uk"}),
+                self.row(Domains="shared.gov.uk"),
+                self.row(**{"Organisation": unchanged.name, "GSS code": unchanged.gss_code}),
+            ]
+        )
+        self.assertContains(response, "1 created, 1 updated, 1 unchanged")
+        self.assertFalse(self.user.is_superuser)
+        domain = AllowedEmailDomain.objects.get(domain="shared.gov.uk")
+        created = Organisation.objects.get(gss_code="E06000002")
+        self.assertEqual(domain.history.count(), 1)
+        self.assertEqual(domain.history.first().history_user, self.user)
+        self.assertEqual(domain.history.first().history_change_reason, "Council CSV import, row 2")
+        self.assertEqual(
+            set(
+                OrganisationEmailDomain.history.values_list(
+                    "organisation_id", "domain_id", "history_user_id", "history_change_reason"
+                )
+            ),
+            {
+                (created.pk, domain.pk, self.user.pk, "Council CSV import, row 2"),
+                (existing.pk, domain.pk, self.user.pk, "Council CSV import, row 3"),
+            },
+        )
+        self.assertEqual(existing.history.first().history_user, self.user)
+        self.assertEqual(unchanged.history.count(), 1)
 
     def test_import_link_is_hidden_without_add_permission(self):
         self.grant("view_organisation")

@@ -1,9 +1,10 @@
 """Validate a council CSV completely, then apply it in one transaction.
 
-The agreed CSV schema is defined by CSV_HEADERS below. Domains in an upload
-must come from an approved dataset: creating an allowed email domain changes
-sign-in eligibility. Dataset sign-off is an operational prerequisite, not
-something that can be inferred from the presence of a domain in the file.
+The agreed CSV schema is defined by CSV_HEADERS below. Domains and their council
+associations must be approved through dataset sign-off before the CS-459 import.
+That is an operational check, not a separate approval workflow in WebCAF. The
+importer enforces the model permissions needed for each planned write and records
+the importing user in history; creating an allowed domain changes sign-in eligibility.
 """
 
 import csv
@@ -316,6 +317,38 @@ def _save_domain(domain, user, row_number):
     return domain
 
 
+def _permission_issues(planned, user):
+    permissions = {
+        permission: user.has_perm(permission)
+        for permission in (
+            "webcaf.change_organisation",
+            "webcaf.add_allowedemaildomain",
+            "webcaf.add_organisationemaildomain",
+        )
+    }
+    issues = []
+    for plan in planned:
+        required = []
+        # Domain-only updates also save the existing organisation and its history.
+        if not plan.is_new and plan.details:
+            required.append("webcaf.change_organisation")
+        if any(domain.pk is None for domain in plan.domains_to_link):
+            required.append("webcaf.add_allowedemaildomain")
+        if plan.domains_to_link:
+            required.append("webcaf.add_organisationemaildomain")
+        for permission in required:
+            if not permissions[permission]:
+                issues.append(
+                    ImportIssue(
+                        plan.row.number,
+                        "Permissions",
+                        f"Missing required permission: {permission}. Ask an administrator to grant it before "
+                        "importing this row.",
+                    )
+                )
+    return issues
+
+
 def _save_plan(planned, organisations, user):
     result = ImportResult()
     imported_ids = set()
@@ -425,6 +458,10 @@ def _lock_import_state(rows):
 
 def import_organisations(upload, *, user, form_class=OrganisationAdminForm):
     """Import only after every row passes validation; never expose database errors."""
+    if not user.is_active or not user.is_staff or not user.has_perm("webcaf.add_organisation"):
+        raise OrganisationImportError(
+            [ImportIssue(None, "Permissions", "An active staff account with webcaf.add_organisation is required.")]
+        )
     rows, issues = _read_rows(upload)
     issues.extend(_duplicate_issues(rows))
     # Domain syntax/canonicalisation needs no database access. Do it before
@@ -435,6 +472,7 @@ def import_organisations(upload, *, user, form_class=OrganisationAdminForm):
         with transaction.atomic():
             organisations, domains, links = _lock_import_state(rows)
             planned = _plan_rows(rows, organisations, domains, links, form_class, issues)
+            issues.extend(_permission_issues(planned, user))
             if issues:
                 raise OrganisationImportError(issues)
             return _save_plan(planned, organisations, user)

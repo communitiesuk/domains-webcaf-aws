@@ -54,3 +54,43 @@ Feature: Permitted staff can import councils from CSV
       """
     Then the council import shows error "Unsupported columns: Contact email."
     And the council CSV upload changed no records
+
+  Scenario: Organisation-add permission alone cannot create allowed domains or links
+    Given the council CSV importer has only the permissions "add_organisation"
+    When upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Test Council,E06000001,Council,cs681-new.gov.uk
+      CSV Test Combined Authority,E47000001,Council,
+      """
+    Then the council import shows error "Missing required permission: webcaf.add_allowedemaildomain."
+    And the council import shows error "Missing required permission: webcaf.add_organisationemaildomain."
+    And the council CSV upload changed no records
+
+  Scenario: Staff need the relevant permissions for domain imports and council updates
+    Given the council CSV importer has only the permissions "add_organisation,add_allowedemaildomain,add_organisationemaildomain"
+    When upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Test Council,E06000001,Council,cs681-shared.gov.uk
+      CSV Test Combined Authority,E47000001,Council,cs681-shared.gov.uk
+      """
+    Then the council import reports "2 created, 0 updated, 0 unchanged."
+    And the council CSV records have the expected subtypes and shared domain
+    And the council CSV upload changed no users or profiles
+    When upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Test Council,E06000001,Council,cs681-shared.gov.uk
+      CSV Test Combined Authority,E47000001,Council,cs681-shared.gov.uk
+      """
+    Then the council import reports "0 created, 0 updated, 2 unchanged."
+    And the council CSV upload changed no records
+    When upload this council CSV:
+      """
+      Organisation,GSS code,Type,Domains
+      CSV Renamed Council,E06000001,Council,
+      CSV Test Combined Authority,E47000001,Council,
+      """
+    Then the council import shows error "Missing required permission: webcaf.change_organisation."
+    And the council CSV upload changed no records

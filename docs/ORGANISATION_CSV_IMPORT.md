@@ -12,8 +12,20 @@ Open `/admin/webcaf/organisation/` and select **Import councils from CSV**. A te
 at `/admin/webcaf/organisation/import-org-csv-template/`.
 
 The upload page, upload action and template download require an active staff account with
-`webcaf.add_organisation`. This permission authorises both creation and updates through this importer. Staff without
-it are refused and do not see the import link.
+`webcaf.add_organisation`. Staff without it are refused and do not see the import link. Opening the page does not
+authorise every possible CSV write. The complete plan is checked before anything is saved:
+
+- Creating councils requires `webcaf.add_organisation` (also the entry permission above).
+- Updating existing councils requires `webcaf.change_organisation`, including domain-only updates, which save the
+  council and its history under the current import behaviour.
+- Creating missing allowed email domains requires `webcaf.add_allowedemaildomain`.
+- Creating council/domain associations requires `webcaf.add_organisationemaildomain`.
+
+Reusing an existing domain requires no domain-add or domain-change permission. Existing links are never changed by
+this importer, so no link-change permission is needed. Unchanged councils and links need no additional write
+permissions and generate no history. Missing permissions are reported against the affected CSV rows; the entire
+file is rejected without any organisation, domain, link or history writes. The service also enforces these checks
+when called outside the upload view.
 
 ## CSV schema
 
@@ -60,12 +72,13 @@ the current record to retain its own name or change its display capitalisation/s
 ## Domain imports and sign-in eligibility
 
 **Only import approved domain data.** Creating an `AllowedEmailDomain` record changes eligibility for sign-in.
-Staff must obtain dataset sign-off before live uploads; a domain's presence in the file is not evidence of approval.
-Approval is an **operational prerequisite, not an application-enforced check**. In line with revised AC10 and AC12,
-staff with organisation-add permission can create missing allowed domains through this import without a separate
-domain-add permission. The importer has no approval model or CSV approval flag. Confirm that this delegated authority
-and the dataset sign-off process are acceptable before live use; otherwise a separately agreed approval workflow is
-needed. See the operational checklist below for outstanding decisions.
+Domains **and their council associations** must be reviewed and approved as part of dataset sign-off before the
+CS-459 import takes place. This is an **operational check**, not a separate approval workflow within WebCAF. The
+importer has no approval model or CSV approval flag, and uploading a file is not itself domain approval.
+
+The application enforces the model permissions listed above so that the importer cannot bypass the existing Django
+Admin domain-management controls. Importing staff must ensure the uploaded data has already received dataset
+sign-off; a domain's presence in the file is not evidence of approval.
 
 The importer validates all supplied domains, creates missing allowed email domains once and links them to the
 councils. Domain and link history records identify the importing staff member and CSV row. Domain behaviour is:
@@ -148,8 +161,9 @@ persistent uploaded-file storage, automatic reconciliation workflow or new impor
 
 ## Before live use
 
-- Obtain explicit owner approval for the dataset/domain sign-off process and the authority delegated to importing
-  staff. This remains unresolved; automatic domain creation is implemented, but technical approval enforcement is not.
+- Obtain dataset sign-off covering domains and their council associations before the CS-459 import. This is the
+  agreed operational approval process; it is not a pending in-application approval feature.
+- Verify that the importing staff have the permissions required for the file's planned writes.
 - Confirm that manual reconciliation with existing Django Admin history and the documented candidate rules meets
   AC14's review and audit requirements.
 - Resolve source-dataset discrepancies before the CS-459 import. GLA codes `E12000007` and `E61000001` are not in

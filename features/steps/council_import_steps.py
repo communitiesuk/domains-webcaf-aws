@@ -36,6 +36,23 @@ def clear_council_import_fixtures(context):
     run_async_orm(clear)
 
 
+@given('the council CSV importer has only the permissions "{permissions}"')
+def set_council_import_permissions(context, permissions):
+    def configure():
+        from django.contrib.auth.models import Permission, User
+
+        codenames = {value.strip() for value in permissions.split(",")}
+        granted = Permission.objects.filter(content_type__app_label="webcaf", codename__in=codenames)
+        assert granted.count() == len(codenames)
+        user = User.objects.get(username="admin2")
+        user.is_superuser = False
+        user.save(update_fields=["is_superuser"])
+        user.groups.clear()
+        user.user_permissions.set(granted)
+
+    run_async_orm(configure)
+
+
 @when("upload this council CSV:")
 def upload_council_csv(context):
     context.csv_before_upload = run_async_orm(import_snapshot)

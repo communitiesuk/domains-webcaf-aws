@@ -5,7 +5,7 @@ from threading import Barrier, Event
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Permission, User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.test import RequestFactory, TestCase, TransactionTestCase
@@ -23,9 +23,25 @@ from webcaf.webcaf.utils.organisation_importer import (
 )
 
 
+def create_importer():
+    user = User.objects.create_user(username="importer", is_staff=True)
+    user.user_permissions.set(
+        Permission.objects.filter(
+            content_type__app_label="webcaf",
+            codename__in=(
+                "add_organisation",
+                "change_organisation",
+                "add_allowedemaildomain",
+                "add_organisationemaildomain",
+            ),
+        )
+    )
+    return user
+
+
 class OrganisationImporterTest(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="importer", is_staff=True)
+        self.user = create_importer()
 
     @staticmethod
     def row(**overrides):
@@ -63,6 +79,43 @@ class OrganisationImporterTest(TestCase):
             OrganisationEmailDomain.history.model,
         )
         return [list(model.objects.order_by(model._meta.pk.name).values()) for model in models]
+
+    def test_direct_calls_require_active_staff_with_organisation_add_permission(self):
+        for is_active, is_staff in ((False, True), (True, False)):
+            with self.subTest(is_active=is_active, is_staff=is_staff):
+                self.user.is_active, self.user.is_staff = is_active, is_staff
+                with patch.object(organisation_importer, "_read_rows") as read_rows:
+                    issues = self.errors([self.row()])
+                read_rows.assert_not_called()
+                self.assertEqual(issues[0].field, "Permissions")
+        self.user = User.objects.get(pk=self.user.pk)
+        self.user.user_permissions.remove(
+            Permission.objects.get(content_type__app_label="webcaf", codename="add_organisation")
+        )
+        with patch.object(organisation_importer, "_read_rows") as read_rows:
+            self.assertIn("webcaf.add_organisation", self.errors([self.row()])[0].message)
+        read_rows.assert_not_called()
+        self.assertFalse(Organisation.objects.exists())
+
+    def test_direct_calls_cannot_bypass_planned_write_permissions(self):
+        Organisation.objects.create(name="Old Council", gss_code="E06000001", organisation_type="council")
+        before = self.snapshot()
+        rows = [
+            self.row(**{"Organisation": "New Council", "GSS code": "E06000002", "Domains": "new.gov.uk"}),
+            self.row(),
+        ]
+        for codename in ("change_organisation", "add_allowedemaildomain", "add_organisationemaildomain"):
+            with self.subTest(codename=codename):
+                permission = Permission.objects.get(content_type__app_label="webcaf", codename=codename)
+                self.user.user_permissions.remove(permission)
+                self.user = User.objects.get(pk=self.user.pk)
+                issues = self.errors(rows)
+                self.assertTrue(
+                    any(issue.field == "Permissions" and f"webcaf.{codename}" in issue.message for issue in issues)
+                )
+                self.assertEqual(self.snapshot(), before)
+                self.user.user_permissions.add(permission)
+                self.user = User.objects.get(pk=self.user.pk)
 
     def test_imports_every_supported_subtype_as_council_using_the_model_mapping(self):
         expected = {
@@ -499,7 +552,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         return results
 
     def test_concurrent_updates_and_link_additions_do_not_duplicate_records_or_history(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         organisation = Organisation.objects.create(
             name="Old Council", gss_code="E06000001", organisation_type="council"
         )
@@ -541,7 +594,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(OrganisationEmailDomain.history.count(), 1)
 
     def test_concurrent_new_councils_can_share_a_new_domain_without_duplicate_allowlist_entries(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         results = self.import_simultaneously(
             [
                 f"Organisation,GSS code,Type,Domains\nCouncil {code},{code},Council,shared.gov.uk\n".encode()
@@ -557,7 +610,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(OrganisationEmailDomain.history.count(), 2)
 
     def test_concurrent_imports_of_a_new_gss_code_create_once_then_report_unchanged(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         content = b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,shared.gov.uk\n"
         results = self.import_simultaneously([content, content], user)
         self.assertEqual(sum(result.created for result in results), 1)
@@ -568,7 +621,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(OrganisationEmailDomain.history.count(), 1)
 
     def test_concurrent_imports_cannot_create_normalised_name_conflicts(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         results = self.import_simultaneously(
             [
                 b"Organisation,GSS code,Type\nTest Council,E06000001,Council\n",
@@ -583,7 +636,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(Organisation.history.count(), 1)
 
     def test_unrelated_organisation_domain_and_link_can_be_edited_during_import(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         imported = Organisation.objects.create(name="Test Council", gss_code="E06000001", organisation_type="council")
         domain = AllowedEmailDomain.objects.create(domain="imported.gov.uk")
         OrganisationEmailDomain.objects.create(organisation=imported, domain=domain)
@@ -632,7 +685,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(unrelated_link.status, OrganisationEmailDomain.Status.RETIRED)
 
     def test_reconciliation_is_refreshed_after_waiting_for_an_admin_edit(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         council = Organisation(name="Test Council", organisation_type="council")
         Organisation.objects.bulk_create([council])
         lock_attempted = Event()
@@ -658,7 +711,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
         self.assertEqual(Organisation.objects.get(gss_code="E06000001").pk, council.pk)
 
     def test_missing_domain_created_by_admin_during_import_is_reused(self):
-        user = User.objects.create_user(username="importer", is_staff=True)
+        user = create_importer()
         original_save_domain = organisation_importer._save_domain
 
         def admin_creates_domain():
