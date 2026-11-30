@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.test import RequestFactory, TestCase, TransactionTestCase
 
 from webcaf.webcaf.admin import OrganisationAdmin
@@ -304,6 +304,16 @@ class OrganisationImporterTest(TestCase):
         self.assertNotIn("private.person@test.gov.uk", " ".join(issue.message for issue in issues))
         self.assertEqual(self.snapshot(), before)
 
+    def test_lock_failure_is_safe_and_saves_nothing(self):
+        before = self.snapshot()
+        with patch.object(
+            organisation_importer, "_lock_import_state", side_effect=OperationalError("private.person@test.gov.uk")
+        ):
+            issues = self.errors([self.row(Domains="new.gov.uk")])
+        self.assertTrue(any("Nothing was saved" in issue.message for issue in issues))
+        self.assertNotIn("private.person@test.gov.uk", " ".join(issue.message for issue in issues))
+        self.assertEqual(self.snapshot(), before)
+
     def test_debug_sql_logs_cannot_expose_email_addresses_even_in_a_name(self):
         email = "private.person@test.gov.uk"
         with self.settings(DEBUG=True):
@@ -459,6 +469,35 @@ class OrganisationImporterTest(TestCase):
 
 
 class OrganisationImporterConcurrencyTest(TransactionTestCase):
+    @staticmethod
+    def run_import_in_thread(contents, user):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '5s'")
+            return import_organisations(BytesIO(contents), user=user)
+        finally:
+            connections.close_all()
+
+    def import_simultaneously(self, contents, user):
+        barrier = Barrier(len(contents))
+        original_read_rows = organisation_importer._read_rows
+
+        def read_before_both_imports_take_locks(upload):
+            result = original_read_rows(upload)
+            barrier.wait(timeout=15)
+            return result
+
+        with patch.object(organisation_importer, "_read_rows", new=read_before_both_imports_take_locks):
+            with ThreadPoolExecutor(max_workers=len(contents)) as executor:
+                futures = [executor.submit(self.run_import_in_thread, content, user) for content in contents]
+                results = []
+                for future in futures:
+                    try:
+                        results.append(future.result(timeout=20))
+                    except OrganisationImportError as error:
+                        results.append(error)
+        return results
+
     def test_concurrent_updates_and_link_additions_do_not_duplicate_records_or_history(self):
         user = User.objects.create_user(username="importer", is_staff=True)
         organisation = Organisation.objects.create(
@@ -469,7 +508,7 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
 
         def run_import(attempt):
             def track_lock(execute, sql, params, many, context):
-                if "FOR UPDATE" in sql and f'"{Organisation._meta.db_table}"' in sql:
+                if "pg_advisory_xact_lock" in sql:
                     attempt.set()
                 return execute(sql, params, many, context)
 
@@ -503,33 +542,146 @@ class OrganisationImporterConcurrencyTest(TransactionTestCase):
 
     def test_concurrent_new_councils_can_share_a_new_domain_without_duplicate_allowlist_entries(self):
         user = User.objects.create_user(username="importer", is_staff=True)
-        barrier = Barrier(2)
-        original_save_domain = organisation_importer._save_domain
-
-        def save_after_both_imports_reach_the_new_domain(domain, user, row_number):
-            barrier.wait(timeout=15)
-            return original_save_domain(domain, user, row_number)
-
-        def run_import(code):
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute("SET lock_timeout = '15s'")
-                return import_organisations(
-                    BytesIO(
-                        f"Organisation,GSS code,Type,Domains\nCouncil {code},{code},Council,shared.gov.uk\n".encode()
-                    ),
-                    user=user,
-                )
-            finally:
-                connections.close_all()
-
-        with patch.object(organisation_importer, "_save_domain", new=save_after_both_imports_reach_the_new_domain):
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                futures = [executor.submit(run_import, code) for code in ("E06000001", "E06000002")]
-                results = [future.result(timeout=30) for future in futures]
+        results = self.import_simultaneously(
+            [
+                f"Organisation,GSS code,Type,Domains\nCouncil {code},{code},Council,shared.gov.uk\n".encode()
+                for code in ("E06000001", "E06000002")
+            ],
+            user,
+        )
         self.assertEqual(sum(result.created for result in results), 2)
         self.assertEqual(Organisation.objects.count(), 2)
         self.assertEqual(AllowedEmailDomain.objects.count(), 1)
         self.assertEqual(AllowedEmailDomain.history.count(), 1)
         self.assertEqual(OrganisationEmailDomain.objects.count(), 2)
         self.assertEqual(OrganisationEmailDomain.history.count(), 2)
+
+    def test_concurrent_imports_of_a_new_gss_code_create_once_then_report_unchanged(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        content = b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,shared.gov.uk\n"
+        results = self.import_simultaneously([content, content], user)
+        self.assertEqual(sum(result.created for result in results), 1)
+        self.assertEqual(sum(result.unchanged for result in results), 1)
+        self.assertEqual(Organisation.objects.count(), 1)
+        self.assertEqual(Organisation.history.count(), 1)
+        self.assertEqual(AllowedEmailDomain.history.count(), 1)
+        self.assertEqual(OrganisationEmailDomain.history.count(), 1)
+
+    def test_concurrent_imports_cannot_create_normalised_name_conflicts(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        results = self.import_simultaneously(
+            [
+                b"Organisation,GSS code,Type\nTest Council,E06000001,Council\n",
+                b"Organisation,GSS code,Type\ntest  COUNCIL,E06000002,Council\n",
+            ],
+            user,
+        )
+        errors = [result for result in results if isinstance(result, OrganisationImportError)]
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(any("name belongs to another organisation" in issue.message for issue in errors[0].issues))
+        self.assertEqual(Organisation.objects.count(), 1)
+        self.assertEqual(Organisation.history.count(), 1)
+
+    def test_unrelated_organisation_domain_and_link_can_be_edited_during_import(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        imported = Organisation.objects.create(name="Test Council", gss_code="E06000001", organisation_type="council")
+        domain = AllowedEmailDomain.objects.create(domain="imported.gov.uk")
+        OrganisationEmailDomain.objects.create(organisation=imported, domain=domain)
+        unrelated = Organisation.objects.create(
+            name="Unrelated Council", gss_code="E06000002", organisation_type="council"
+        )
+        unrelated_domain = AllowedEmailDomain.objects.create(domain="unrelated.gov.uk")
+        unrelated_link = OrganisationEmailDomain.objects.create(organisation=unrelated, domain=unrelated_domain)
+        validation_started, continue_import = Event(), Event()
+        original_plan_rows = organisation_importer._plan_rows
+
+        def pause_with_import_locks_held(*args, **kwargs):
+            planned = original_plan_rows(*args, **kwargs)
+            validation_started.set()
+            if not continue_import.wait(timeout=15):
+                raise AssertionError("The paused import was not released.")
+            return planned
+
+        with patch.object(organisation_importer, "_plan_rows", new=pause_with_import_locks_held):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(
+                    self.run_import_in_thread,
+                    b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,imported.gov.uk\n",
+                    user,
+                )
+                try:
+                    self.assertTrue(validation_started.wait(timeout=10))
+                    with transaction.atomic():
+                        with connection.cursor() as cursor:
+                            cursor.execute("SET LOCAL lock_timeout = '1s'")
+                        unrelated.name = "Edited Unrelated Council"
+                        unrelated.save()
+                        unrelated_domain.domain = "edited-unrelated.gov.uk"
+                        unrelated_domain.save()
+                        unrelated_link.status = OrganisationEmailDomain.Status.RETIRED
+                        unrelated_link.save()
+                finally:
+                    continue_import.set()
+                result = future.result(timeout=20)
+        self.assertEqual(result.unchanged, 1)
+        unrelated.refresh_from_db()
+        unrelated_domain.refresh_from_db()
+        unrelated_link.refresh_from_db()
+        self.assertEqual(unrelated.name, "Edited Unrelated Council")
+        self.assertEqual(unrelated_domain.domain, "edited-unrelated.gov.uk")
+        self.assertEqual(unrelated_link.status, OrganisationEmailDomain.Status.RETIRED)
+
+    def test_reconciliation_is_refreshed_after_waiting_for_an_admin_edit(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        council = Organisation(name="Test Council", organisation_type="council")
+        Organisation.objects.bulk_create([council])
+        lock_attempted = Event()
+
+        def run_import():
+            def track_lock(execute, sql, params, many, context):
+                if "FOR UPDATE" in sql and f'"{Organisation._meta.db_table}"' in sql:
+                    lock_attempted.set()
+                return execute(sql, params, many, context)
+
+            with connection.execute_wrapper(track_lock):
+                return self.run_import_in_thread(b"Organisation,GSS code,Type\nTest Council,E06000001,Council\n", user)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with transaction.atomic():
+                Organisation.objects.select_for_update().get(pk=council.pk)
+                future = executor.submit(run_import)
+                self.assertTrue(lock_attempted.wait(timeout=5))
+                council.gss_code = "E06000001"
+                council.save()
+            result = future.result(timeout=20)
+        self.assertEqual((result.created, result.updated, result.unchanged), (0, 0, 1))
+        self.assertEqual(Organisation.objects.get(gss_code="E06000001").pk, council.pk)
+
+    def test_missing_domain_created_by_admin_during_import_is_reused(self):
+        user = User.objects.create_user(username="importer", is_staff=True)
+        original_save_domain = organisation_importer._save_domain
+
+        def admin_creates_domain():
+            try:
+                domain = AllowedEmailDomain(domain="shared.gov.uk")
+                domain._history_user = user
+                domain.save()
+                return domain.pk
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def save_after_admin_created_domain(domain, user, row_number):
+                executor.submit(admin_creates_domain).result(timeout=10)
+                return original_save_domain(domain, user, row_number)
+
+            with patch.object(organisation_importer, "_save_domain", new=save_after_admin_created_domain):
+                result = import_organisations(
+                    BytesIO(b"Organisation,GSS code,Type,Domains\nTest Council,E06000001,Council,shared.gov.uk\n"),
+                    user=user,
+                )
+        self.assertEqual(result.created, 1)
+        self.assertEqual(OrganisationEmailDomain.objects.get().domain, AllowedEmailDomain.objects.get())
+        self.assertEqual(AllowedEmailDomain.history.count(), 1)
+        self.assertEqual(OrganisationEmailDomain.history.count(), 1)

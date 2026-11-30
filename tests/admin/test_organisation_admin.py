@@ -156,6 +156,7 @@ class OrganisationAdminImportCSVTest(TestCase):
         self.assertContains(response, ", ".join(CSV_HEADERS))
         self.assertContains(response, "managed separately through council onboarding")
         self.assertContains(response, "Only upload approved domains")
+        self.assertContains(response, "The importer does not verify domain approval.")
         self.assertContains(response, "Type must be Council, including for combined authorities.")
         response = self.client.get(reverse("admin:import-org-csv-template"))
         self.assertEqual(list(csv.reader(StringIO(response.content.decode()))), [list(CSV_HEADERS)])

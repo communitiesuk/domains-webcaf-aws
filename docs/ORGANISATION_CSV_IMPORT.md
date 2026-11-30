@@ -59,8 +59,11 @@ validated by the same form as Django Admin, including the official GSS code list
 
 **Only import approved domain data.** Creating an `AllowedEmailDomain` record changes eligibility for sign-in.
 Staff must obtain dataset sign-off before live uploads; a domain's presence in the file is not evidence of approval.
-The importer introduces no separate approval model or CSV approval flag. See the operational checklist below for
-outstanding decisions.
+Approval is an **operational prerequisite, not an application-enforced check**. In line with revised AC10 and AC12,
+staff with organisation-add permission can create missing allowed domains through this import without a separate
+domain-add permission. The importer has no approval model or CSV approval flag. Confirm that this delegated authority
+and the dataset sign-off process are acceptable before live use; otherwise a separately agreed approval workflow is
+needed. See the operational checklist below for outstanding decisions.
 
 The importer validates all supplied domains, creates missing allowed email domains once and links them to the
 councils. Domain and link history records identify the importing staff member and CSV row. Domain behaviour is:
@@ -104,10 +107,16 @@ outside the importer.
 ## Atomicity, results and audit
 
 The complete file is validated before any organisation, allowed domain or domain link is saved. All detected row
-problems are shown together. Database-dependent checks and writes run in one transaction, with stable locking and
-unique constraints protecting against concurrent changes. A validation or persistence failure rolls back the whole
-import, including newly created domains, links, councils and their history. Database sequences may advance even
-when their transaction is rolled back.
+problems are shown together. Database-dependent checks and writes run in one transaction. A PostgreSQL
+transaction-scoped advisory lock serialises CSV imports, including imports of previously unseen GSS codes or domains.
+Organisation, domain and link row locks are limited to matched records, name-conflict/reconciliation candidates and
+the supplied domains and relevant links, in that order. Unrelated Admin edits do not acquire the import lock and are
+not blocked by blanket row locks. Organisation data and links are refreshed after lock waits; uniqueness constraints
+protect against conflicting new records from other writers. Absence reporting is a point-in-time view, not a lock on
+all absent councils.
+
+A validation, lock or persistence failure rolls back the whole import, including newly created domains, links,
+councils and their history. Database sequences may advance even when their transaction is rolled back.
 
 After success the page shows:
 
@@ -126,7 +135,8 @@ persistent uploaded-file storage, automatic reconciliation workflow or new impor
 
 ## Before live use
 
-- Confirm the dataset/domain approval process; this remains an outstanding operational decision.
+- Obtain explicit owner approval for the dataset/domain sign-off process and the authority delegated to importing
+  staff. This remains unresolved; automatic domain creation is implemented, but technical approval enforcement is not.
 - Confirm that manual reconciliation with existing Django Admin history and the documented candidate rules meets
   AC14's review and audit requirements.
 - Resolve source-dataset discrepancies before the CS-459 import. GLA codes `E12000007` and `E61000001` are not in

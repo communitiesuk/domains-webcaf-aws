@@ -84,6 +84,7 @@
         <p>Type must be Council, including for combined authorities. The GSS code must be in the official ONS list; council subtype is derived automatically, as in Django Admin.</p>
         <p>Separate multiple domains with semicolons. Missing allowed email domains are created and linked to each council.</p>
         <p><strong>Only upload approved domains:</strong> adding a domain affects sign-in eligibility. Confirm dataset approval before any live import.</p>
+        <p>The importer does not verify domain approval. Dataset sign-off must happen before upload.</p>
         <p>Domains are added to existing links, never removed. Retired links require review in Admin.</p>
         <p>Contact email, Organisation ID and legacy Reference, Lead Government Department and Email1 to Email6 columns are not supported.</p>
         <p><a href="{% url 'admin:import-org-csv-template' %}">Download CSV template</a></p>

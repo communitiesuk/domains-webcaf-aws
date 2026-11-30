@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from io import StringIO
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db.models import Q
 from django.forms.models import model_to_dict
 
 from webcaf.webcaf.forms.organisation import OrganisationAdminForm
@@ -248,7 +249,7 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
                     "updated. Resolve the conflict explicitly in Django Admin outside the importer.",
                 )
             )
-        domain_names = _validate_domains(row, issues)
+        domain_names = row.domains
         organisation = _organisation_form(row, existing, form_class, issues)
         if existing is None:
             candidates = _reconciliation_candidates(row, domain_names, organisations, links)
@@ -367,26 +368,76 @@ def _save_plan(planned, organisations, user):
     return result
 
 
+def _lock_import_state(rows):
+    # Serialize CSV imports even when matching organisations/domains do not exist.
+    # The transaction-scoped advisory lock is private to this importer; ordinary
+    # Admin edits do not acquire it. "WCAF", 1 identifies the council importer.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x57434146, 1])
+
+    codes = {row.gss_code for row in rows if row.gss_code}
+    names = {_normalise_name(row.name) for row in rows}
+    domain_names = {name for row in rows for name in row.domains}
+    organisations = list(Organisation.objects.order_by("pk"))
+    relevant_ids = {
+        organisation.pk
+        for organisation in organisations
+        if organisation.gss_code in codes or _normalise_name(organisation.name) in names
+    }
+    legacy_ids = {
+        organisation.pk
+        for organisation in organisations
+        if organisation.organisation_type == "council" and not organisation.gss_code
+    }
+    relevant_ids.update(
+        OrganisationEmailDomain.objects.filter(
+            organisation_id__in=legacy_ids, domain__domain__in=domain_names
+        ).values_list("organisation_id", flat=True)
+    )
+    # Keep a stable organisation -> domain -> link lock order. Recheck codes in
+    # the locking query in case an Admin assigned a code during discovery.
+    relevant_ids = set(
+        Organisation.objects.filter(Q(pk__in=relevant_ids) | Q(gss_code__in=codes))
+        .select_for_update()
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    domains = {
+        domain.domain: domain
+        for domain in AllowedEmailDomain.objects.filter(domain__in=domain_names).select_for_update().order_by("pk")
+    }
+    list(
+        OrganisationEmailDomain.objects.filter(organisation_id__in=relevant_ids, domain__domain__in=domain_names)
+        .select_for_update(of=("self",))
+        .order_by("pk")
+    )
+
+    # Refresh after any lock wait: a concurrent Admin may have renamed a council,
+    # confirmed its GSS code, or changed a link. Other organisations are read-only
+    # inputs to name checks, reconciliation and the point-in-time absence report.
+    organisations = list(Organisation.objects.order_by("pk"))
+    links = defaultdict(dict)
+    for link in OrganisationEmailDomain.objects.filter(domain__domain__in=domain_names).select_related("domain"):
+        links[link.organisation_id][link.domain.domain] = link
+    return organisations, domains, links
+
+
 def import_organisations(upload, *, user, form_class=OrganisationAdminForm):
     """Import only after every row passes validation; never expose database errors."""
     rows, issues = _read_rows(upload)
     issues.extend(_duplicate_issues(rows))
+    # Domain syntax/canonicalisation needs no database access. Do it before
+    # taking locks, while retaining all errors for the full-file report.
+    for row in rows:
+        row.domains = tuple(_validate_domains(row, issues))
     try:
         with transaction.atomic():
-            # A stable lock order serialises imports against existing organisations
-            # and Admin changes. Unique constraints protect concurrent new records.
-            organisations = list(Organisation.objects.select_for_update().order_by("pk"))
-            domains = {
-                domain.domain: domain for domain in AllowedEmailDomain.objects.select_for_update().order_by("pk")
-            }
-            links = defaultdict(dict)
-            for link in OrganisationEmailDomain.objects.select_for_update().select_related("domain").order_by("pk"):
-                links[link.organisation_id][link.domain.domain] = link
+            organisations, domains, links = _lock_import_state(rows)
             planned = _plan_rows(rows, organisations, domains, links, form_class, issues)
             if issues:
                 raise OrganisationImportError(issues)
             return _save_plan(planned, organisations, user)
-    except (IntegrityError, ValidationError):
+    except (IntegrityError, OperationalError, ValidationError):
         # Do not include the exception or traceback: PostgreSQL may include a
         # complete failing row, potentially including personal data, in the detail.
         raise OrganisationImportError(
@@ -394,7 +445,7 @@ def import_organisations(upload, *, user, form_class=OrganisationAdminForm):
                 ImportIssue(
                     None,
                     "Database",
-                    "A record changed or failed validation during import. Nothing was saved. "
+                    "A record changed, could not be locked or failed validation during import. Nothing was saved. "
                     "Review the current organisations and domains, then upload the file again.",
                 )
             ]
