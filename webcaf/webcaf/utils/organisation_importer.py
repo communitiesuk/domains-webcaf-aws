@@ -185,29 +185,36 @@ def _validate_domains(row, issues):
     return domains
 
 
-def _reconciliation_candidates(row, domains, organisations, links):
+def _reconciliation_candidates(name_matches, domains, legacy_by_domain):
+    matching_names = {
+        pk: organisation
+        for pk, organisation in name_matches.items()
+        if organisation.organisation_type == "council" and not organisation.gss_code
+    }
+    matching_domains = {}
+    for domain in domains:
+        matching_domains.update(legacy_by_domain.get(domain, {}))
     candidates = []
-    for organisation in organisations:
-        if organisation.organisation_type != "council" or organisation.gss_code:
-            continue
+    # Preserve stable discovery order and report each candidate once, even when
+    # several domains and the normalized name all match the same council.
+    for pk, organisation in sorted((matching_names | matching_domains).items()):
         reasons = []
-        if normalise_organisation_name(organisation.name) == normalise_organisation_name(row.name):
+        if pk in matching_names:
             reasons.append("matching name")
-        if set(domains) & links.get(organisation.pk, {}).keys():
+        if pk in matching_domains:
             reasons.append("shared email domain (not proof of identity)")
-        if reasons:
-            candidates.append(ReconciliationCandidate(organisation.pk, organisation.name, "; ".join(reasons)))
+        candidates.append(ReconciliationCandidate(organisation.pk, organisation.name, "; ".join(reasons)))
     return tuple(candidates)
 
 
-def _organisation_form(row, existing, form_class, issues):
+def _organisation_form(row, existing, form_class, issues, organisation_names):
     instance = copy(existing) if existing else Organisation()
     data = model_to_dict(instance, fields=form_class.base_fields)
     data.update(name=row.name, gss_code=row.gss_code, organisation_type=Organisation.get_type_id(row.type_label))
     # Feed unknown types to the actual form to retain its standard choice error.
     if row.type_label and data["organisation_type"] is None:
         data["organisation_type"] = row.type_label
-    form = form_class(data=data, instance=instance)
+    form = form_class(data=data, instance=instance, organisation_names=organisation_names)
     if not form.is_valid():
         for name, errors in form.errors.items():
             label = str(form.fields[name].label) if name in form.fields else "Organisation"
@@ -234,6 +241,15 @@ def _change_details(existing, organisation):
 
 def _plan_rows(rows, organisations, domains, links, form_class, issues):
     by_gss = {organisation.gss_code: organisation for organisation in organisations if organisation.gss_code}
+    by_name = defaultdict(dict)
+    legacy_by_domain = defaultdict(dict)
+    # Build once from the post-lock refresh, never from pre-lock discovery or a
+    # cross-import cache. Preserve all case/whitespace-equivalent legacy records.
+    for organisation in organisations:
+        by_name[normalise_organisation_name(organisation.name)][organisation.pk] = organisation
+        if organisation.organisation_type == "council" and not organisation.gss_code:
+            for domain in links.get(organisation.pk, {}):
+                legacy_by_domain[domain][organisation.pk] = organisation
     planned = []
     for row in rows:
         existing = by_gss.get(row.gss_code)
@@ -248,9 +264,10 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
                 )
             )
         domain_names = row.domains
-        organisation = _organisation_form(row, existing, form_class, issues)
+        name_matches = by_name.get(normalise_organisation_name(row.name), {})
+        organisation = _organisation_form(row, existing, form_class, issues, by_name)
         if existing is None:
-            candidates = _reconciliation_candidates(row, domain_names, organisations, links)
+            candidates = _reconciliation_candidates(name_matches, domain_names, legacy_by_domain)
             if candidates:
                 issues.append(
                     ImportIssue(
@@ -264,13 +281,7 @@ def _plan_rows(rows, organisations, domains, links, form_class, issues):
                         candidates,
                     )
                 )
-        conflicting_names = [
-            other
-            for other in organisations
-            if other.pk != organisation.pk
-            and normalise_organisation_name(other.name) == normalise_organisation_name(row.name)
-        ]
-        if conflicting_names:
+        if any(pk != organisation.pk for pk in name_matches):
             issues.append(
                 ImportIssue(
                     row.number,

@@ -145,6 +145,10 @@ not blocked by blanket row locks. Organisation data and links are refreshed afte
 protect against conflicting new records from other writers. Absence reporting is a point-in-time view, not a lock on
 all absent councils.
 
+Import planning builds normalized-name and legacy-domain lookup indexes once from this refreshed state. Shared
+form validation and reconciliation reuse them instead of loading or scanning all organisation names for every CSV
+row. Admin edits retain their live name-conflict check under the identity and row locks described above.
+
 These coordination guarantees apply to the CSV importer and Django Admin, not arbitrary SQL, bulk writes or
 standalone form validation outside a transaction. Any new organisation-writing entrypoint must use the same identity
 locks, row locks and revalidation in a transaction; no database-wide normalised-name constraint or data cleanup is
@@ -163,7 +167,9 @@ After success the page shows:
 
 No record or history entry is written for an unchanged council. Application logs contain only counts or a generic
 rejection message, never raw CSV rows, filenames, full email addresses or database exception details. Development SQL
-logging withholds queries containing `@`, so rejected personal data cannot leak through the database logger.
+logging withholds queries containing `@` through a dedicated database console handler, including records propagated
+from child loggers such as `django.db.backends.schema`. Application console logging uses a separate handler and is
+not suppressed by this SQL-specific filter.
 
 Refreshing a successful POST re-runs validation and import, but an identical upload is idempotent. There is no
 persistent uploaded-file storage, automatic reconciliation workflow or new import-job model.

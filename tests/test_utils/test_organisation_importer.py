@@ -9,6 +9,7 @@ from django.contrib.auth.models import Permission, User
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from webcaf.webcaf.admin import OrganisationAdmin
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
@@ -445,6 +446,35 @@ class OrganisationImporterTest(TestCase):
         )
         self.assertEqual(self.snapshot(), before)
 
+    def test_indexed_reconciliation_combines_reasons_and_preserves_distinct_candidates_in_id_order(self):
+        first_domain = AllowedEmailDomain.objects.create(domain="first.gov.uk")
+        second_domain = AllowedEmailDomain.objects.create(domain="second.gov.uk")
+        domain_match = self.legacy_council("Old Council")
+        name_and_domain_match = self.legacy_council("TEST  Council")
+        known_council = Organisation.objects.create(
+            name="Already Identified Council", organisation_type="council", gss_code="E06000003"
+        )
+        for organisation in (domain_match, name_and_domain_match, known_council):
+            for domain in (first_domain, second_domain):
+                OrganisationEmailDomain.objects.create(
+                    organisation=organisation, domain=domain, status=OrganisationEmailDomain.Status.RETIRED
+                )
+        before = self.snapshot()
+        issues = self.errors([self.row(Domains="first.gov.uk;second.gov.uk")])
+        candidates = next(issue.candidates for issue in issues if issue.field == "Reconciliation")
+        self.assertEqual([candidate.pk for candidate in candidates], [domain_match.pk, name_and_domain_match.pk])
+        self.assertEqual(candidates[0].reason, "shared email domain (not proof of identity)")
+        self.assertEqual(candidates[1].reason, "matching name; shared email domain (not proof of identity)")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_indexed_name_conflicts_use_unicode_casefold_and_whitespace_normalisation(self):
+        Organisation.objects.create(name="Straße\tCouncil", organisation_type="mhclg")
+        before = self.snapshot()
+        issues = self.errors([self.row(Organisation="STRASSE   COUNCIL")])
+        self.assertTrue(any("ignoring case and whitespace" in issue.message for issue in issues))
+        self.assertTrue(any("name belongs to another organisation" in issue.message for issue in issues))
+        self.assertEqual(self.snapshot(), before)
+
     def test_shared_domains_with_non_council_or_unclassified_records_do_not_block_creation(self):
         domain = AllowedEmailDomain.objects.create(domain="shared.gov.uk")
         for organisation_type in ("mhclg", "independent-assurer", None):
@@ -519,6 +549,50 @@ class OrganisationImporterTest(TestCase):
                 for errors in form.errors.values():
                     for error in errors:
                         self.assertIn(str(error), messages)
+
+    def test_name_validation_does_not_reload_all_names_for_each_imported_row(self):
+        rows = [
+            self.row(**{"Organisation": "First Council", "GSS code": "E06000001"}),
+            self.row(**{"Organisation": "Second Council", "GSS code": "E06000002"}),
+            self.row(**{"Organisation": "Third Council", "GSS code": "E06000003"}),
+        ]
+        self.import_rows(rows)
+        with CaptureQueriesContext(connection) as queries:
+            result = self.import_rows(rows)
+        self.assertEqual(result.unchanged, 3)
+        # Exact-name/GSS uniqueness lookups remain targeted ModelForm checks;
+        # only the two discovery/refresh reads may load the whole organisation table.
+        full_table_reads = [
+            query["sql"]
+            for query in queries
+            if 'FROM "webcaf_organisation"' in query["sql"]
+            and query["sql"].lstrip().startswith("SELECT")
+            and (" WHERE " not in query["sql"] or query["sql"].startswith('SELECT "webcaf_organisation"."name"'))
+        ]
+        self.assertEqual(len(full_table_reads), 2, full_table_reads)
+
+    def test_planning_normalises_each_stored_name_once_not_once_per_csv_row(self):
+        organisations = [
+            Organisation.objects.create(name=f"Stored Council {number}", organisation_type="mhclg")
+            for number in range(5)
+        ]
+        rows = [
+            organisation_importer.CouncilRow(2, "First Council", "E06000001", "Council", ()),
+            organisation_importer.CouncilRow(3, "Second Council", "E06000002", "Council", ()),
+            organisation_importer.CouncilRow(4, "Third Council", "E06000003", "Council", ()),
+        ]
+        issues = []
+        with patch.object(
+            organisation_importer,
+            "normalise_organisation_name",
+            wraps=organisation_importer.normalise_organisation_name,
+        ) as normalise:
+            organisation_importer._plan_rows(
+                rows, organisations, {}, {}, organisation_importer.OrganisationAdminForm, issues
+            )
+        self.assertFalse(issues)
+        for organisation in organisations:
+            self.assertEqual(sum(call.args == (organisation.name,) for call in normalise.call_args_list), 1)
 
 
 class OrganisationImporterConcurrencyTest(TransactionTestCase):

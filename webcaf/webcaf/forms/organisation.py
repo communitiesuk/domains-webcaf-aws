@@ -9,11 +9,21 @@ from webcaf.webcaf.utils.organisation_names import lock_organisation_identities,
 class OrganisationAdminForm(forms.ModelForm):
     """Shared validation; callers reserve identities before validating and saving."""
 
+    def __init__(self, *args, organisation_names=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Imports pass their refreshed snapshot's normalized-name -> {pk: instance}
+        # index. Admin/standalone forms retain the live database check below.
+        self.organisation_names = organisation_names
+
     def clean_name(self):
         name = self.cleaned_data["name"]
         normalised_name = normalise_organisation_name(name)
-        existing_names = Organisation.objects.exclude(pk=self.instance.pk).values_list("name", flat=True)
-        if any(normalise_organisation_name(existing) == normalised_name for existing in existing_names):
+        if self.organisation_names is None:
+            existing_names = Organisation.objects.exclude(pk=self.instance.pk).values_list("name", flat=True)
+            conflict = any(normalise_organisation_name(existing) == normalised_name for existing in existing_names)
+        else:
+            conflict = any(pk != self.instance.pk for pk in self.organisation_names.get(normalised_name, {}))
+        if conflict:
             raise forms.ValidationError("An organisation with this name already exists (ignoring case and whitespace).")
         return name
 
