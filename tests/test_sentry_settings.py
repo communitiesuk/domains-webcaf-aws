@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import unittest
 
 DUMMY_CF_KEY = "dummy-cf-key-value"
 
@@ -144,39 +145,39 @@ def spans(result):
     return found
 
 
-def test_sentry_starts_with_the_span_and_event_filters():
-    result = run_with_sentry()
+class SentrySettingsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.result = run_with_sentry()
 
-    assert "before_send" in result["options"]
-    assert "before_send_span" in result["options"]
-    assert "traces_sampler" in result["options"]
-    # Removed in sentry-sdk 3; passing it again would bring back the type error.
-    assert "before_send_transaction" not in result["options"]
+    def test_sentry_starts_with_the_span_and_event_filters(self):
+        options = self.result["options"]
 
+        self.assertIn("before_send", options)
+        self.assertIn("before_send_span", options)
+        self.assertIn("traces_sampler", options)
+        # Removed in sentry-sdk 3; passing it again would bring back the type error.
+        self.assertNotIn("before_send_transaction", options)
 
-def test_health_checks_are_not_traced_and_other_requests_are():
-    result = run_with_sentry()
+    def test_health_checks_are_not_traced_and_other_requests_are(self):
+        self.assertEqual(self.result["health_check_rate"], 0.0)
+        self.assertEqual(self.result["normal_rate"], 1.0)
 
-    assert result["health_check_rate"] == 0.0
-    assert result["normal_rate"] == 1.0
+        request_spans = [span for span in spans(self.result) if "http.request.method" in span.get("attributes", {})]
+        user_agents = {span["attributes"]["http.request.header.user-agent"]["value"][0] for span in request_spans}
+        self.assertEqual(user_agents, {"Mozilla/5.0"})
+        self.assertEqual(len(request_spans), 2)
 
-    request_spans = [span for span in spans(result) if "http.request.method" in span.get("attributes", {})]
-    user_agents = {span["attributes"]["http.request.header.user-agent"]["value"][0] for span in request_spans}
-    assert user_agents == {"Mozilla/5.0"}
-    assert len(request_spans) == 2
+    def test_x_cf_key_is_not_sent_in_spans_or_events(self):
+        self.assertTrue(spans(self.result), "expected the normal requests to be traced")
+        for span in spans(self.result):
+            self.assertNotIn("http.request.header.x-cf-key", span.get("attributes", {}))
 
+        events = [item["payload"] for item in self.result["sent"] if item["type"] == "event"]
+        self.assertTrue(events, "expected the failing request to send an error event")
+        for event in events:
+            headers = {name.lower() for name in event.get("request", {}).get("headers", {})}
+            self.assertNotIn("x-cf-key", headers)
 
-def test_x_cf_key_is_not_sent_in_spans_or_events():
-    result = run_with_sentry()
-
-    assert spans(result), "expected the normal requests to be traced"
-    for span in spans(result):
-        assert "http.request.header.x-cf-key" not in span.get("attributes", {})
-
-    events = [item["payload"] for item in result["sent"] if item["type"] == "event"]
-    assert events, "expected the failing request to send an error event"
-    for event in events:
-        headers = {name.lower() for name in event.get("request", {}).get("headers", {})}
-        assert "x-cf-key" not in headers
-
-    assert DUMMY_CF_KEY not in json.dumps(result["sent"])
+        self.assertNotIn(DUMMY_CF_KEY, json.dumps(self.result["sent"]))
