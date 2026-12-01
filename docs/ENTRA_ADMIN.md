@@ -25,9 +25,11 @@ definition.
 Use separate credentials and configuration per environment. Local automated tests
 mock MSAL. If real local sign-in is needed, use an approved local-development
 registration. With the feature disabled, Django Admin uses its existing sign-in.
-With it enabled, Django Admin requires an Entra-authenticated session. Django
-Admin sessions expire after 15 minutes of inactivity. Admin logout and idle
-expiry end the WebCAF session. The Microsoft browser session may remain.
+With it enabled, Django Admin requires an Entra-authenticated session. An Entra
+session does not authenticate requests to the main service. After sign-in,
+WebCAF returns the user to the original Admin page if the destination is valid.
+Django Admin sessions expire after 15 minutes of inactivity. Admin logout and
+idle expiry end the WebCAF session. The Microsoft browser session may remain.
 WebCAF verifies the ID token signature using the configured tenant's signing
 keys and checks the issuer, audience, expiry and tenant before linking the user.
 MSAL handles the authorisation-code exchange and checks the flow state and nonce.
@@ -64,4 +66,6 @@ are provisioned explicitly and email addresses are not used for identity matchin
   service still signs in through Internal Access.
 - Confirm the agreed network controls allow intended staff to reach Admin and
   its callback. Check proxy and monitoring configuration for callback query
-  strings. Gunicorn logs the request path without the query string.
+  strings. Gunicorn logs the request path without the query string. Sentry
+  excludes Entra callback events and traces and omits exception frame locals.
+  WebCAF logs the callback outcome separately without raw provider details.

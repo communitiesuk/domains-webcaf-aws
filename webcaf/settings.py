@@ -102,7 +102,7 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "webcaf.entra_admin.WebcafAuthenticationMiddleware",
     "webcaf.middleware.RequestLoggingMiddleware",
     "axes.middleware.AxesMiddleware",
     "django_otp.middleware.OTPMiddleware",
@@ -498,19 +498,7 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
-    def scrub_headers(event, hint):
-        request = event.get("request", {})
-        headers = request.get("headers", {})
-
-        # remove or redact your header(s)
-        if "X-Cf-Key" in headers:
-            del headers["X-Cf-Key"]
-
-        # write headers back
-        request["headers"] = headers
-        event["request"] = request
-
-        return event
+    from webcaf.sentry import is_entra_callback, scrub_sentry_event
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """
@@ -519,6 +507,9 @@ if SENTRY_DSN:
         :param: sampling_context: Internal interface from Sentry for sampling callback
         :return: sampling rate
         """
+        if is_entra_callback(sampling_context.get("wsgi_environ", {}).get("PATH_INFO", "")):
+            return 0.0
+
         # Disable health Check trace sampling
         if (
             sampling_context["transaction_context"]["name"] == "generic WSGI request"
@@ -533,8 +524,9 @@ if SENTRY_DSN:
         dsn=SENTRY_DSN,
         environment=ENVIRONMENT,
         traces_sampler=traces_sampler,
-        before_send=scrub_headers,
-        before_send_transaction=scrub_headers,
+        before_send=scrub_sentry_event,
+        before_send_transaction=scrub_sentry_event,
+        include_local_variables=False,
     )
 
 # sets session timeout at 90 minutes

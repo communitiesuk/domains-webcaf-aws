@@ -1,8 +1,10 @@
 """Microsoft Entra sign-in for Django Admin."""
 
 import logging
+import posixpath
 import time
 from functools import lru_cache
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 import jwt
@@ -10,12 +12,14 @@ from django.conf import settings
 from django.contrib.admin import AdminSite
 from django.contrib.auth import BACKEND_SESSION_KEY, login
 from django.contrib.auth.backends import ModelBackend
+from django.contrib.auth.middleware import AuthenticationMiddleware
+from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse, HttpResponseNotFound
 from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
-from requests import RequestException
 
 from webcaf.webcaf.models import EntraAdminIdentity
 
@@ -23,6 +27,40 @@ logger = logging.getLogger(__name__)
 BACKEND = "webcaf.entra_admin.EntraAdminBackend"
 FLOW_SESSION_KEY = "entra_admin_flow"
 IDENTITY_SESSION_KEY = "entra_admin_identity"
+
+
+class WebcafAuthenticationMiddleware(AuthenticationMiddleware):
+    """Expose Entra-authenticated users only to Admin and the session expiry view."""
+
+    def process_request(self, request):
+        super().process_request(request)
+        if request.session.get(BACKEND_SESSION_KEY) != BACKEND:
+            return
+        if request.path.startswith(reverse("admin:index")) or request.path == reverse("session-expired"):
+            return
+        request.user = AnonymousUser()
+        request.auser = self.anonymous_user
+
+    @staticmethod
+    async def anonymous_user():
+        return AnonymousUser()
+
+
+def admin_destination(next_url):
+    admin_index = reverse("admin:index")
+    if not next_url or not next_url.startswith(admin_index):
+        return admin_index
+    try:
+        path = unquote(urlsplit(next_url).path)
+    except ValueError:
+        return admin_index
+    if (
+        "\\" in path
+        or any(ord(character) < 32 for character in next_url + path)
+        or not (posixpath.normpath(path) + "/").startswith(admin_index)
+    ):
+        return admin_index
+    return next_url
 
 
 class EntraAdminBackend(ModelBackend):
@@ -83,16 +121,18 @@ class WebcafAdminSite(AdminSite):
             return super().login(request, extra_context)
         if request.method != "GET":
             return HttpResponse(status=405, headers={"Allow": "GET"})
+        destination = admin_destination(request.GET.get("next"))
         if self.has_permission(request):
-            return redirect("admin:index")
+            return redirect(destination)
         request.session.pop(FLOW_SESSION_KEY, None)
         try:
             flow = entra_client().initiate_auth_code_flow(scopes=[], redirect_uri=settings.ENTRA_ADMIN_REDIRECT_URI)
-        except (RequestException, ValueError):
+        except Exception:
+            # Provider exceptions can contain credentials or raw response details.
             return authentication_failed()
         if not flow.get("auth_uri"):
             return authentication_failed()
-        request.session[FLOW_SESSION_KEY] = flow
+        request.session[FLOW_SESSION_KEY] = {"msal": flow, "destination": destination}
         return redirect(flow["auth_uri"])
 
 
@@ -110,8 +150,9 @@ def entra_admin_callback(request):
     if not flow:
         return authentication_failed()
     try:
-        result = entra_client().acquire_token_by_auth_code_flow(flow, request.GET.dict())
-    except (RequestException, RuntimeError, ValueError):
+        result = entra_client().acquire_token_by_auth_code_flow(flow["msal"], request.GET.dict())
+    except Exception:
+        # Keep provider exceptions out of application logs and error telemetry.
         return authentication_failed()
     token = result.get("id_token")
     if "error" in result or not isinstance(token, str):
@@ -147,6 +188,6 @@ def entra_admin_callback(request):
     request.session[IDENTITY_SESSION_KEY] = identity.pk
     request.session["last_activity"] = time.time()
     logger.info("Entra Admin sign-in succeeded for WebCAF user %s", identity.user_id)
-    response = redirect("admin:index")
+    response = redirect(admin_destination(flow.get("destination")))
     response["Referrer-Policy"] = "no-referrer"
     return response

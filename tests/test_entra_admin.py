@@ -61,8 +61,8 @@ class EntraAdminTests(TestCase):
             "id_token": jwt.encode(claims, signing_key or self.signing_key, algorithm="RS256"),
         }
 
-    def start_login(self):
-        response = self.client.get(reverse("admin:login"))
+    def start_login(self, **query):
+        response = self.client.get(reverse("admin:login"), query)
         self.assertRedirects(response, self.flow["auth_uri"], fetch_redirect_response=False)
         self.msal.initiate_auth_code_flow.assert_called_once_with(scopes=[], redirect_uri=CALLBACK_URI)
 
@@ -78,6 +78,35 @@ class EntraAdminTests(TestCase):
 
         identity.delete()
         self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
+
+    @override_settings(SSO_MODE="internal-access", LOGIN_URL="oidc_authentication_init")
+    def test_entra_admin_session_cannot_authenticate_service_requests(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        self.start_login()
+        self.assertRedirects(self.callback(), reverse("admin:index"))
+        for path in ("/view-organisations/", "/my-account/"):
+            with self.subTest(path=path):
+                self.assertRedirects(
+                    self.client.get(path), reverse("oidc_authentication_init"), fetch_redirect_response=False
+                )
+        self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)
+
+    def test_admin_deep_link_survives_sign_in(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        destination = reverse("admin:webcaf_review_changelist") + "?q=assessment"
+        login_response = self.client.get(destination)
+        self.assertEqual(login_response.status_code, 302)
+        self.client.get(login_response.url)
+        self.assertRedirects(self.callback(), destination, fetch_redirect_response=False)
+
+    def test_unsafe_next_targets_fall_back_to_admin_index(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        for destination in ("//example.test/admin/", "/my-account/", "/admin/%2e%2e/my-account/"):
+            with self.subTest(destination=destination):
+                self.msal.reset_mock()
+                self.start_login(next=destination)
+                self.assertRedirects(self.callback(), reverse("admin:index"))
+                self.client.logout()
 
     def test_unlinked_user_is_denied_without_creating_an_account(self):
         self.start_login()
@@ -100,6 +129,15 @@ class EntraAdminTests(TestCase):
         self.set_id_token(tid=str(uuid4()))
         self.start_login()
         self.assertEqual(self.callback().status_code, 403)
+
+    def test_provider_failure_does_not_expose_error_details(self):
+        self.start_login()
+        self.msal.acquire_token_by_auth_code_flow.side_effect = Exception("sensitive provider response")
+        with self.assertLogs("webcaf.entra_admin", "WARNING") as logs:
+            response = self.callback()
+        self.assertNotContains(response, "sensitive provider response", status_code=403)
+        self.assertNotIn("sensitive provider response", " ".join(logs.output))
+        self.assertNotIn(BACKEND_SESSION_KEY, self.client.session)
 
     def test_invalid_tokens_cannot_sign_in_a_linked_staff_user(self):
         EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
