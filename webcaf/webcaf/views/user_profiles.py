@@ -13,7 +13,7 @@ from webcaf.webcaf.forms.general import NextActionForm
 from webcaf.webcaf.forms.user_profile import UserProfileForm
 from webcaf.webcaf.models import UserProfile
 from webcaf.webcaf.utils.permission import PermissionUtil, UserRoleCheckMixin
-from webcaf.webcaf.utils.role_assignments import lock_profile
+from webcaf.webcaf.utils.role_assignments import remove_membership
 from webcaf.webcaf.utils.session import SessionUtil
 
 
@@ -244,10 +244,12 @@ class RemoveUserProfileView(UserRoleCheckMixin, DeleteView):
             raise PermissionDenied("You are not allowed to delete this user profile")
 
         try:
-            profile_to_delete = lock_profile(self.kwargs["user_profile_id"])
-            if profile_to_delete.organisation_id != current_user_profile.organisation_id:
-                raise PermissionDenied("You are not allowed to delete this user profile in a different organisation")
-            profile_to_delete.delete()
+            remove_membership(
+                self.kwargs["user_profile_id"],
+                self.request.user,
+                acting_profile_id=current_user_profile.pk,
+                organisation_id=current_user_profile.organisation_id,
+            )
         except ValidationError as exc:
             form.add_error(None, exc)
             return self.render_to_response(self.get_context_data(form=form))

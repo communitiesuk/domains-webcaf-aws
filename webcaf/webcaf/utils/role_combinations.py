@@ -25,6 +25,8 @@ SUPPORTED_ROLE_CODES = frozenset(
 
 # Only explicitly approved pairs are permitted, in either order. Conditional,
 # undecided and "must remain separate" pairs have no exception or override yet.
+# The source matrix (section 4.1) is linked in docs/USER_PROFILE_ROLES.md.
+# Checking every pair also permits CAF Lead + Collaborator + Systems Mapper together.
 APPROVED_ROLE_PAIRS = frozenset(
     {
         frozenset({"caf_lead", "collaborator"}),

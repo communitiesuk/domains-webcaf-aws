@@ -361,6 +361,31 @@ class UserProfileRoleTest(TestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.user_id, self.user.pk)
 
+    def test_prefetched_empty_assignments_cannot_bypass_identity_protection(self):
+        profile = UserProfile.objects.prefetch_related("role_assignments").get(pk=self.profile.pk)
+        self.assertEqual(list(profile.role_assignments.all()), [])
+        assignment = self.create_assignment()
+        profile.user = self.granter
+
+        with self.assertRaises(ValidationError):
+            profile.save(update_fields=["user"])
+
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.user_id, self.user.pk)
+        self.assertEqual(assignment.history.count(), 1)
+
+    def test_prefetched_empty_assignments_cannot_bypass_deletion_protection(self):
+        profile = UserProfile.objects.prefetch_related("role_assignments").get(pk=self.profile.pk)
+        self.assertEqual(list(profile.role_assignments.all()), [])
+        assignment = self.create_assignment()
+
+        with self.assertRaises(ValidationError):
+            profile.delete()
+
+        self.assertTrue(UserProfile.objects.filter(pk=self.profile.pk).exists())
+        self.assertTrue(UserProfileRole.objects.filter(pk=assignment.pk).exists())
+        self.assertEqual(assignment.history.count(), 1)
+
     def test_unrelated_partial_save_ignores_unsaved_membership_identity(self):
         assignment = self.create_assignment()
         self.profile.user = self.granter

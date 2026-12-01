@@ -436,6 +436,8 @@ class Assessment(ReferenceGeneratorMixin, models.Model):
 
 
 class UserProfile(models.Model):
+    _history_user: User | None  # Supplied to django-simple-history for audited removal.
+
     ROLE_ACTIONS = {
         "organisation_lead": [
             "start a new self-assessment",
@@ -526,7 +528,7 @@ class UserProfile(models.Model):
         return super().save(*args, **kwargs)
 
     def validate_deletion(self):
-        if self.role_assignments.exists():
+        if UserProfileRole.objects.filter(user_profile_id=self.pk).exists():
             raise ValidationError(
                 "Revoke role assignments before deleting this membership.", code="assigned_profile_deletion"
             )
@@ -551,7 +553,7 @@ class UserProfile(models.Model):
             if (
                 stored_identity is not None
                 and stored_identity != (user_id, organisation_id)
-                and self.role_assignments.exists()
+                and UserProfileRole.objects.filter(user_profile_id=self.pk).exists()
             ):
                 raise ValidationError(
                     "Remove role assignments before changing the profile's user or organisation.",

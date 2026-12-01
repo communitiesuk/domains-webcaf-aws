@@ -9,7 +9,7 @@ from django.urls import reverse
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.webcaf.forms.user_profile import UserProfileForm
 from webcaf.webcaf.models import UserProfile, UserProfileRole, UserRole
-from webcaf.webcaf.utils.role_assignments import grant_role, revoke_role
+from webcaf.webcaf.utils.role_assignments import grant_role
 from webcaf.webcaf.views.user_profiles import UserProfileView
 
 
@@ -633,7 +633,7 @@ class TestUserProfileView(BaseViewTest):
         self.assertIn("This user no longer exists", response.context["error_message"]["paragraphs"][0])
         self.assertTrue(response.context["user_doesnt_exist"])
 
-    def test_membership_removal_requires_explicit_role_revocation(self):
+    def test_membership_removal_revokes_roles_as_the_requesting_lead(self):
         self.test_organisation.organisation_type = "mhclg"
         self.test_organisation.save(update_fields=["organisation_type"])
         operator = User.objects.create_superuser(username="deletion-role-operator", password=None)
@@ -645,20 +645,17 @@ class TestUserProfileView(BaseViewTest):
 
         response = self.client.post(url, {"action": "confirm"})
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Revoke role assignments before deleting this membership.")
-        self.assertTrue(UserProfile.objects.filter(pk=profile_id).exists())
-        self.assertTrue(UserProfileRole.objects.filter(pk=assignment_id).exists())
-        self.assertEqual(assignment.history.count(), 1)
-
-        revoke_role(assignment_id, operator)
-        response = self.client.post(url, {"action": "confirm"})
-
         self.assertEqual(response.status_code, 302)
         self.assertFalse(UserProfile.objects.filter(pk=profile_id).exists())
+        self.assertFalse(UserProfileRole.objects.filter(pk=assignment_id).exists())
+        self.assertTrue(User.objects.filter(pk=self.target_user.pk).exists())
         history = UserProfileRole.history.filter(id=assignment_id)
         self.assertEqual(history.count(), 2)
-        self.assertEqual(history.latest().history_user_id, operator.pk)
+        self.assertEqual(history.latest().history_type, "-")
+        self.assertEqual(history.latest().history_user_id, self.org_lead_user.pk)
+        self.assertEqual(history.latest().granted_by_id, operator.pk)
+        self.assertEqual(history.latest().granted_at, assignment.granted_at)
+        self.assertEqual(UserProfile.history.filter(id=profile_id).latest().history_user_id, self.org_lead_user.pk)
 
     def test_removing_a_missing_membership_returns_a_clear_error(self):
         response = self.client.post(

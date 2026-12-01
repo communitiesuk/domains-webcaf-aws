@@ -5,6 +5,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from webcaf.webcaf.models import Organisation, UserProfile, UserProfileRole, UserRole
+from webcaf.webcaf.utils.permission import PermissionUtil
 from webcaf.webcaf.utils.role_combinations import validate_role_combination
 
 ROLE_GROUP_BY_ORGANISATION_TYPE: dict[str, str] = {
@@ -97,3 +98,48 @@ def revoke_role(assignment_id: int, actor: User) -> None:
         raise ValidationError("This role assignment no longer exists.", code="assignment_not_found") from exc
     assignment._history_user = actor
     assignment.delete()
+
+
+@transaction.atomic
+def remove_membership(user_profile_id: int, actor: User, *, acting_profile_id: int, organisation_id: int) -> None:
+    """Remove a membership under existing organisation-scoped user-management authority.
+
+    This authority includes revoking the target's assignments only as part of
+    deleting that membership; standalone grant/revoke permissions are unchanged.
+    """
+    if not actor or not actor.pk or not actor.is_active:
+        raise PermissionDenied("You are not allowed to remove this user profile.")
+    try:
+        Organisation.objects.select_for_update().get(pk=organisation_id)
+    except Organisation.DoesNotExist as exc:
+        raise PermissionDenied("You no longer have access to this organisation.") from exc
+
+    # Recheck both the acting membership and target after locking. Lock profiles
+    # by PK so two user-removal requests in one organisation use the same order.
+    profiles = {
+        profile.pk: profile
+        for profile in UserProfile.objects.select_for_update()
+        .filter(organisation_id=organisation_id, pk__in={acting_profile_id, user_profile_id})
+        .order_by("pk")
+    }
+    acting_profile = profiles.get(acting_profile_id)
+    if (
+        acting_profile is None
+        or acting_profile.user_id != actor.pk
+        or not User.objects.filter(pk=actor.pk, is_active=True).exists()
+        or not PermissionUtil.current_user_can_delete_user(acting_profile)
+    ):
+        raise PermissionDenied("You are not allowed to remove users from this organisation.")
+
+    profile = profiles.get(user_profile_id)
+    if profile is None:
+        if UserProfile.objects.filter(pk=user_profile_id).exists():
+            raise PermissionDenied("You are not allowed to delete this user profile in a different organisation.")
+        raise ValidationError("The profile changed. Reload it before granting or removing roles.")
+
+    # Use fresh database rows, not a potentially prefetched assignment cache.
+    for assignment in UserProfileRole.objects.filter(user_profile_id=profile.pk).order_by("pk"):
+        assignment._history_user = actor
+        assignment.delete()
+    profile._history_user = actor
+    profile.delete()

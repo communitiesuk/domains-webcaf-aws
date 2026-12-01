@@ -47,17 +47,24 @@ save. Missing or cross-organisation edit targets return 404 rather than creating
 Legacy edits recheck the locked membership against the active organisation before
 writing account details, so a stale edit cannot reclaim a moved membership.
 
-Direct membership deletion and the legacy/Admin removal paths require assignments
-to be explicitly revoked first. Deletion checks are locked against concurrent grants;
-Admin bulk removal also uses the guarded model path. Organisation/account cascades
-remain unchanged. Cascaded assignment deletions retain history, with the request actor
-supplied by `HistoryRequestMiddleware` for authenticated web requests.
+The existing **Remove user** journey uses `remove_membership`: it rechecks the
+requesting user's active membership, existing removal permission and organisation
+scope under locks, revokes the target's assignments with that user as the history
+actor, and deletes the profile in one transaction. It does not require Django Admin
+assignment permissions or confer standalone role-management authority.
+
+Direct model and Admin membership deletion still require explicit revocation first.
+Assignment guards use fresh database queries rather than prefetched relations.
+Organisation/account cascades remain unchanged. Cascaded assignment deletions retain
+history, with the request actor supplied by `HistoryRequestMiddleware` for authenticated requests.
 If concurrent Admin revocations target the same assignment, the second request
 reports an already-completed removal without adding another removal history or Admin log entry.
 
 Eligibility uses the existing CS-680 organisation types, with combined authorities
-stored as councils. The approved combination policy is implemented in
-`webcaf.webcaf.utils.role_combinations`; unknown and unapproved combinations fail closed.
+stored as councils. The combination policy in `webcaf.webcaf.utils.role_combinations`
+follows section 4.1 of the [LG WebCAF User Roles and Multi-Role Matrix](https://mhclgdigital.atlassian.net/wiki/spaces/CS2/pages/1091928102/LG+WebCAF+User+Roles+and+Multi-Role+Matrix).
+Checking every pair also permits **CAF Lead + Collaborator + Systems Mapper together**,
+because all three constituent pairs are approved. Unknown and unapproved combinations fail closed.
 Direct bulk ORM/raw SQL writes bypass model save/delete guards and policy validation,
 and bulk updates/inserts skip normal history. They are not supported grant, membership
 management or reclassification paths. Database constraints still apply.
