@@ -67,5 +67,6 @@ are provisioned explicitly and email addresses are not used for identity matchin
 - Confirm the agreed network controls allow intended staff to reach Admin and
   its callback. Check proxy and monitoring configuration for callback query
   strings. Gunicorn logs the request path without the query string. Sentry
-  excludes Entra callback events and traces and omits exception frame locals.
+  excludes Entra callback events and traces. Its data collection settings also
+  omit URL query parameters and exception frame locals.
   WebCAF logs the callback outcome separately without raw provider details.

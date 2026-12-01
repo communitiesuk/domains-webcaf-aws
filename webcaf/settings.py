@@ -498,7 +498,7 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
-    from webcaf.sentry import is_entra_callback, scrub_sentry_event
+    from webcaf.sentry import is_entra_callback, scrub_sentry_event, scrub_sentry_span
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """
@@ -525,8 +525,11 @@ if SENTRY_DSN:
         environment=ENVIRONMENT,
         traces_sampler=traces_sampler,
         before_send=scrub_sentry_event,
-        before_send_transaction=scrub_sentry_event,
-        include_local_variables=False,
+        before_send_span=scrub_sentry_span,
+        data_collection={
+            "stack_frame_variables": False,
+            "url_query_params": {"mode": "off"},
+        },
     )
 
 # sets session timeout at 90 minutes
