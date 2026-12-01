@@ -26,11 +26,10 @@ dependencies = [
     "django-simple-history (>=3.13.0,<4.0.0)",
     "django-axes (>=9.1.0,<10.0.0)",
     "weasyprint (>=70.0,<71.0)",
-    # Held on 2.x: sentry-sdk 3.0 removes before_send_transaction, which
-    # settings.py uses to strip the X-Cf-Key header from transactions, and
-    # drops the [django] extra. Keep the version in .pre-commit-config.yaml
-    # (mypy hook) equal to the one in uv.lock.
-    "sentry-sdk[django] (>=2.77.0,<3.0.0)",
+    # sentry-sdk 3 has no [django] extra; the Django integration is built in.
+    # Keep the version in .pre-commit-config.yaml (mypy hook) equal to the
+    # one in uv.lock.
+    "sentry-sdk (>=3.0.2,<4.0.0)",
     "django-otp (>=1.7.3,<2.0.0)",
     "notifications-python-client (>=13.0.0,<14.0.0)",
     "requests (>=2.34.2,<3.0.0)",
