@@ -10,7 +10,7 @@ DUMMY_CF_KEY = "dummy-cf-key-value"
 # module is imported and only when SENTRY_DSN is set. Sentry's transport is
 # replaced with one that keeps what would be sent, so nothing leaves the test.
 PROBE = """
-import io, json, sys
+import io, json, logging, sys
 from unittest.mock import patch
 
 patch("environ.Env.read_env").start()
@@ -93,6 +93,7 @@ with override_settings(ROOT_URLCONF=__name__, MIDDLEWARE=[], ALLOWED_HOSTS=["*"]
     app = WSGIHandler()
     call(app, "/ok/", "Mozilla/5.0")
     call(app, "/", "ELB-HealthChecker/2.0")
+    logging.getLogger("msal.oauth2cli.oauth2").error("dummy-msal-provider-error")
     call(app, "/boom/", "Mozilla/5.0")
     call(app, "/admin/entra/callback/", "Mozilla/5.0", "code=entra-test-auth-code")
     sentry_sdk.flush()
@@ -179,6 +180,7 @@ class SentrySettingsTests(unittest.TestCase):
         sent = json.dumps(self.result["sent"])
         self.assertNotIn("/admin/entra/callback/", sent)
         self.assertNotIn("entra-test-auth-code", sent)
+        self.assertNotIn("dummy-msal-provider-error", sent)
 
     def test_x_cf_key_is_not_sent_in_spans_or_events(self):
         self.assertTrue(spans(self.result), "expected the normal requests to be traced")

@@ -17,6 +17,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.http import HttpResponse, HttpResponseNotFound
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
@@ -105,7 +106,7 @@ class WebcafAdminSite(AdminSite):
         if not super().has_permission(request):
             return False
         if not settings.ENTRA_ADMIN_ENABLED:
-            return True
+            return request.session.get(BACKEND_SESSION_KEY) != BACKEND
         return (
             request.session.get(BACKEND_SESSION_KEY) == BACKEND
             and EntraAdminIdentity.objects.filter(
@@ -126,6 +127,7 @@ class WebcafAdminSite(AdminSite):
             return redirect(destination)
         request.session.pop(FLOW_SESSION_KEY, None)
         try:
+            # MSAL adds the reserved OpenID Connect scopes itself.
             flow = entra_client().initiate_auth_code_flow(scopes=[], redirect_uri=settings.ENTRA_ADMIN_REDIRECT_URI)
         except Exception:
             # Provider exceptions can contain credentials or raw response details.
@@ -148,6 +150,9 @@ def entra_admin_callback(request):
         return HttpResponseNotFound()
     flow = request.session.pop(FLOW_SESSION_KEY, None)
     if not flow:
+        return authentication_failed()
+    expected_state = flow["msal"].get("state")
+    if not expected_state or not constant_time_compare(expected_state, request.GET.get("state", "")):
         return authentication_failed()
     try:
         result = entra_client().acquire_token_by_auth_code_flow(flow["msal"], request.GET.dict())

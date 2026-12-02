@@ -6,6 +6,7 @@ from uuid import uuid4
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model
+from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from freezegun import freeze_time
@@ -66,8 +67,8 @@ class EntraAdminTests(TestCase):
         self.assertRedirects(response, self.flow["auth_uri"], fetch_redirect_response=False)
         self.msal.initiate_auth_code_flow.assert_called_once_with(scopes=[], redirect_uri=CALLBACK_URI)
 
-    def callback(self):
-        return self.client.get(reverse("entra-admin-callback"), {"code": "test-code", "state": "state"})
+    def callback(self, state="state"):
+        return self.client.get(reverse("entra-admin-callback"), {"code": "test-code", "state": state})
 
     def test_linked_staff_user_gets_admin_access_with_django_permissions(self):
         identity = EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
@@ -114,21 +115,47 @@ class EntraAdminTests(TestCase):
         self.assertNotIn(BACKEND_SESSION_KEY, self.client.session)
         self.assertEqual(get_user_model().objects.count(), 1)
 
-    def test_wrong_tenant_and_invalid_state_are_denied(self):
+    def test_wrong_state_is_denied_before_token_exchange_and_consumes_flow(self):
         EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
         self.start_login()
-        self.msal.acquire_token_by_auth_code_flow.side_effect = RuntimeError("sensitive provider details")
-        with self.assertLogs("webcaf.entra_admin", "WARNING") as logs:
-            self.assertEqual(self.callback().status_code, 403)
-        self.assertNotIn("sensitive provider details", " ".join(logs.output))
+        self.assertEqual(self.callback(state="wrong-state").status_code, 403)
         self.assertEqual(self.callback().status_code, 403)
-        self.msal.acquire_token_by_auth_code_flow.assert_called_once()
+        self.msal.acquire_token_by_auth_code_flow.assert_not_called()
+        self.assertNotIn(BACKEND_SESSION_KEY, self.client.session)
 
-        self.msal.reset_mock()
-        self.msal.acquire_token_by_auth_code_flow.side_effect = None
+    def test_wrong_tenant_is_denied(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
         self.set_id_token(tid=str(uuid4()))
         self.start_login()
         self.assertEqual(self.callback().status_code, 403)
+        self.assertNotIn(BACKEND_SESSION_KEY, self.client.session)
+
+    def test_inactive_or_non_staff_linked_users_are_denied(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        for is_active, is_staff in ((False, True), (True, False)):
+            with self.subTest(is_active=is_active, is_staff=is_staff):
+                self.user.is_active = is_active
+                self.user.is_staff = is_staff
+                self.user.save(update_fields=["is_active", "is_staff"])
+                self.msal.reset_mock()
+                self.start_login()
+                self.assertEqual(self.callback().status_code, 403)
+                self.assertNotIn(BACKEND_SESSION_KEY, self.client.session)
+
+    def test_linked_staff_user_can_access_page_with_granted_permission(self):
+        self.user.user_permissions.add(Permission.objects.get(content_type__app_label="auth", codename="view_user"))
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        self.start_login()
+        self.assertRedirects(self.callback(), reverse("admin:index"))
+        self.assertEqual(self.client.get(reverse("admin:auth_user_changelist")).status_code, 200)
+
+    def test_disabled_rejects_existing_entra_session(self):
+        EntraAdminIdentity.objects.create(user=self.user, tenant_id=TENANT_ID, object_id=self.object_id)
+        self.start_login()
+        self.assertRedirects(self.callback(), reverse("admin:index"))
+        # Keep the backend registered to verify the explicit Admin permission guard.
+        with self.settings(ENTRA_ADMIN_ENABLED=False):
+            self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
 
     def test_provider_failure_does_not_expose_error_details(self):
         self.start_login()

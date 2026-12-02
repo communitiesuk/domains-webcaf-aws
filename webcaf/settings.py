@@ -273,8 +273,12 @@ LOGGING = {
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
-        # The client logs raw Notify response messages. Application logging in
-        # webcaf.webcaf.notification records a redacted error instead.
+        # Keep raw identity provider responses and authorisation codes out of logs.
+        "msal": {
+            "handlers": ["discard"],
+            "propagate": False,
+        },
+        # The application records a redacted error for raw Notify responses.
         "notifications_python_client": {
             "handlers": ["discard"],
             "level": "DEBUG",
@@ -496,6 +500,7 @@ AXES_LOCKOUT_TEMPLATE = "429.html"
 SENTRY_DSN = env.str("SENTRY_DSN", default=None)
 if SENTRY_DSN:
     import sentry_sdk
+    from sentry_sdk.integrations.logging import ignore_logger, ignore_logger_for_events
     from sentry_sdk.types import SamplingContext
 
     from webcaf.sentry import is_entra_callback, scrub_sentry_event, scrub_sentry_span
@@ -519,6 +524,10 @@ if SENTRY_DSN:
         else:
             # Any other trace sampling rate - prod: 100%, non-prod: 20%
             return 0.2 if ENVIRONMENT != "prod" else 1.0
+
+    for logger_name in ("msal", "msal.*"):
+        ignore_logger_for_events(logger_name)
+        ignore_logger(logger_name)
 
     sentry_sdk.init(
         dsn=SENTRY_DSN,
