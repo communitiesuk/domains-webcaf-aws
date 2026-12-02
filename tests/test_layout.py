@@ -418,3 +418,53 @@ class FooterTest(BaseViewTest):
         for url_name in ["help", "cookies", "accessibility", "privacy"]:
             with self.subTest(page=url_name):
                 self.assertEqual(self.client.get(reverse(url_name)).status_code, 200)
+
+
+TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "webcaf" / "webcaf" / "templates"
+LAYOUT_PARTIALS = ["layout/header.html", "layout/service_navigation.html", "layout/footer.html"]
+
+
+class SharedLayoutTest(BaseViewTest):
+    """The header, navigation and footer exist once, in layout/, and every page uses them."""
+
+    def test_header_navigation_and_footer_markup_lives_only_in_the_layout_partials(self):
+        markup = re.compile(r'class="govuk-(header|service-navigation|footer)[" ]')
+        for template in TEMPLATES_DIR.rglob("*.html"):
+            name = template.relative_to(TEMPLATES_DIR).as_posix()
+            if name.startswith(("layout/", "admin/")):
+                continue
+            with self.subTest(template=name):
+                self.assertIsNone(markup.search(template.read_text()), "copies the shared layout markup")
+
+    def test_no_page_replaces_the_shared_header_or_footer(self):
+        block = re.compile(r"{%\s*block\s+(header|footer)\s*%}")
+        for template in TEMPLATES_DIR.rglob("*.html"):
+            name = template.relative_to(TEMPLATES_DIR).as_posix()
+            if name == "base.html" or name.startswith("admin/"):
+                continue
+            with self.subTest(template=name):
+                self.assertIsNone(block.search(template.read_text()), "overrides the shared header or footer block")
+
+    def test_each_kind_of_page_renders_the_shared_partials_once(self):
+        lead, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        assessor, _ = self._login_with_role("assessor", self.test_organisation)
+        pages = [
+            ("start page, signed out", self.client, reverse("index")),
+            ("help, signed out", self.client, reverse("help")),
+            ("dashboard", lead, reverse("my-account")),
+            ("people", lead, reverse("view-profiles")),
+            ("improvement plan", lead, reverse("tip:list")),
+            ("review list", assessor, reverse("review-list")),
+            ("not found", lead, "/no-such-page/"),
+        ]
+        for label, client, url in pages:
+            with self.subTest(page=label):
+                response = client.get(url)
+                html = response.content.decode()
+                used = [template.name for template in response.templates]
+
+                for partial in LAYOUT_PARTIALS:
+                    self.assertIn(partial, used)
+                self.assertEqual(html.count('<header class="govuk-header"'), 1)
+                self.assertEqual(html.count('class="govuk-service-navigation"'), 1)
+                self.assertEqual(html.count('<footer class="govuk-footer"'), 1)
