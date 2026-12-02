@@ -57,7 +57,13 @@ def navigation_items(context) -> list[dict[str, object]]:
 
     current_view_name = getattr(getattr(request, "resolver_match", None), "view_name", None)
     return [
-        {"label": item.label, "url": reverse(item.url_name), "active": item.is_current(current_view_name)}
+        {
+            "label": item.label,
+            "url": reverse(item.url_name),
+            "active": item.is_current(current_view_name),
+            # GOV.UK Frontend: "page" on the section's own page, "true" on its inner pages.
+            "aria_current": "page" if item.is_page(current_view_name) else "true",
+        }
         for item in navigation_items_for(SessionUtil.get_current_user_profile(request))
     ]
 

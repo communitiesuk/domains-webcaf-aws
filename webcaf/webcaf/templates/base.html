@@ -1,4 +1,4 @@
-{% load static i18n govuk_frontend_django csp %}<!DOCTYPE html>
+{% load static i18n govuk_frontend_django csp layout_tags %}<!DOCTYPE html>
 <html lang="en" class="govuk-template govuk-template--rebranded">
 <head>
     {% if GOOGLE_ANALYTICS_TYPE == "ga4" %}
@@ -27,7 +27,7 @@
         </script>
         <!-- End Google Tag Manager -->
     {% endif %}
-    <title>{% block title %} - Complete a WebCAF self-assessment - GOV.UK{% endblock %}</title>
+    <title>{% block title %} - {% service_name %} - GOV.UK{% endblock %}</title>
     <meta http-equiv="Refresh" content="5402"/>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

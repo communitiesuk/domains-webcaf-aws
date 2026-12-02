@@ -1,11 +1,17 @@
-from django.conf import settings
+import os
+import re
+import runpy
+from pathlib import Path
+from unittest.mock import patch
+
 from django.contrib.auth.models import User
 from django.template.loader import render_to_string
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
-from webcaf.webcaf.models import UserProfile
+from webcaf.webcaf.models import Assessment, UserProfile
+from webcaf.webcaf.utils.navigation import NAVIGATION_ITEMS
 
 SERVICE_NAME = "Assess and manage your council&#x27;s cyber resilience"
 
@@ -88,6 +94,21 @@ class SignedInLayoutTest(BaseViewTest):
         self.assertContains(response, f'<form method="post" action="{reverse("logout")}">')
         self.assertContains(response, "Sign out")
 
+    def test_sign_out_button_works_with_csrf_checks_on(self):
+        # Submit the rendered form as a browser would: a missing token would be refused with a 403.
+        _, profile = self._login_with_role("organisation_lead", self.test_organisation)
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(profile.user)
+        html = browser.get(reverse("my-account")).content.decode()
+        form = re.search(r'<form method="post" action="/logout/">(.*?)</form>', html, re.S).group(1)
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', form).group(1)
+
+        self.assertEqual(Client(enforce_csrf_checks=True).post(reverse("logout")).status_code, 403)
+        response = browser.post(reverse("logout"), {"csrfmiddlewaretoken": token})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("_auth_user_id", browser.session)
+
     def test_old_navigation_items_are_gone(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
 
@@ -109,6 +130,24 @@ class SignedInLayoutTest(BaseViewTest):
                 response = client.get(reverse("my-account"))
 
                 self.assertEqual([label for label, _ in self.navigation(response)], labels)
+
+    def test_navigation_follows_the_permission_checks(self):
+        # The navigation asks PermissionUtil; it does not keep its own list of roles.
+        client, _ = self._login_with_role("organisation_user", self.test_organisation)
+        checks = [
+            "current_user_can_view_systems",
+            "current_user_can_view_assessments",
+            "current_user_can_view_tips",
+            "current_user_can_view_users",
+        ]
+
+        with patch.multiple("webcaf.webcaf.utils.permission.PermissionUtil", **{c: lambda p: True for c in checks}):
+            allowed = [label for label, _ in self.navigation(client.get(reverse("my-account")))]
+        with patch.multiple("webcaf.webcaf.utils.permission.PermissionUtil", **{c: lambda p: False for c in checks}):
+            refused = [label for label, _ in self.navigation(client.get(reverse("my-account")))]
+
+        self.assertEqual(allowed, ["Dashboard", "Services and systems", "Assessments", "Improvement plan", "People"])
+        self.assertEqual(refused, ["Dashboard"])
 
     def test_every_section_shown_can_be_opened(self):
         # The navigation and the pages must agree: nothing shown leads to a refusal.
@@ -150,6 +189,51 @@ class SignedInLayoutTest(BaseViewTest):
         self.assertEqual(self.current_sections(on_add_a_person), ["People"])
         self.assertEqual(self.current_sections(on_submitted_assessments), ["Assessments"])
 
+    def test_assessments_stays_current_inside_an_assessment(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        assessment = Assessment.objects.create(
+            system=self.test_system,
+            status="draft",
+            assessment_period="25/26",
+            review_type="peer_review",
+            framework="caf32",
+            caf_profile="baseline",
+        )
+
+        for url in [
+            reverse("create-draft-assessment"),
+            reverse("edit-draft-assessment", args=[assessment.id]),
+            reverse("edit-draft-assessment-profile", args=[assessment.id]),
+        ]:
+            with self.subTest(url=url):
+                response = client.get(url)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.current_sections(response), ["Assessments"])
+
+    def test_the_caf_question_pages_belong_to_assessments(self):
+        # These pages are named by the CAF routers when the app starts.
+        sections = {item.label: item for item in NAVIGATION_ITEMS}
+        for view_name in [
+            "caf32_objective_A",
+            "caf40_principle_A1",
+            "caf40_indicators_A1.a",
+            "caf32_confirmation_B2.c",
+        ]:
+            with self.subTest(view_name=view_name):
+                self.assertEqual(
+                    [label for label, item in sections.items() if item.is_current(view_name)], ["Assessments"]
+                )
+
+    def test_aria_current_is_page_on_the_section_page_and_true_inside_it(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+
+        on_people = client.get(reverse("view-profiles")).content.decode()
+        on_add_a_person = client.get(reverse("create-new-profile")).content.decode()
+
+        self.assertIn(f'href="{reverse("view-profiles")}" aria-current="page"', on_people)
+        self.assertIn(f'href="{reverse("view-profiles")}" aria-current="true"', on_add_a_person)
+
     def test_shows_the_persons_name_and_organisation(self):
         client, profile = self._login_with_role("organisation_lead", self.test_organisation)
         profile.user.first_name = "Jo"
@@ -182,6 +266,52 @@ class SignedInLayoutTest(BaseViewTest):
 
         self.assertContains(response, "&middot; Medium organisation")
         self.assertNotContains(response, "&middot; Big organisation")
+
+    def test_name_and_organisation_are_escaped(self):
+        client, profile = self._login_with_role("organisation_lead", self.test_organisation)
+        profile.user.first_name = "<b>Jo</b>"
+        profile.user.save()
+        profile.organisation.name = "<i>Big</i> organisation"
+        profile.organisation.save()
+
+        response = client.get(reverse("my-account"))
+
+        self.assertContains(response, "&lt;b&gt;Jo&lt;/b&gt;")
+        self.assertContains(response, "&lt;i&gt;Big&lt;/i&gt; organisation")
+        self.assertNotContains(response, "<b>Jo</b>")
+        self.assertNotContains(response, "<i>Big</i>")
+
+    def test_without_a_session_profile_every_section_shown_still_opens(self):
+        # Before the Dashboard has picked a profile, the pages have none to work with,
+        # so the header must not offer sections that would then refuse the person.
+        for role in ["cyber_advisor", "organisation_lead", "organisation_user"]:
+            _, profile = self._login_with_role(role, self.test_organisation)
+            client = Client()
+            client.force_login(profile.user)
+
+            response = client.get(reverse("help"))
+
+            with self.subTest(role=role):
+                self.assertEqual([label for label, _ in self.navigation(response)], ["Dashboard"])
+                self.assertNotContains(response, "&middot;")
+                # The header only reads; choosing the profile is the Dashboard's job.
+                self.assertNotIn("current_profile_id", client.session)
+                for label, url in self.navigation(response):
+                    self.assertEqual(client.get(url).status_code, 200, label)
+
+    def test_pdfs_leave_out_the_navigation_and_the_person(self):
+        # PDFs are rendered from the same templates with pdf_printing set.
+        client, profile = self._login_with_role("organisation_lead", self.test_organisation)
+        request = client.get(reverse("help")).wsgi_request
+
+        on_screen = render_to_string("help.html", {}, request=request)
+        in_pdf = render_to_string("help.html", {"pdf_printing": True}, request=request)
+
+        self.assertIn("webcaf-signed-in-as", on_screen)
+        self.assertNotIn("govuk-service-navigation", in_pdf)
+        self.assertNotIn("webcaf-signed-in-as", in_pdf)
+        self.assertNotIn(profile.user.email, in_pdf)
+        self.assertNotIn("Big organisation", in_pdf)
 
     def test_signed_in_without_a_profile_shows_the_name_only(self):
         user = User.objects.create(username="noprofile@example.gov.uk", email="noprofile@example.gov.uk")
@@ -240,8 +370,19 @@ class FooterTest(BaseViewTest):
             self.assertIn(f'<a class="govuk-footer__link" href="{url}">{label}</a>', footer)
 
     def test_flags_are_off_unless_the_environment_sets_them(self):
-        self.assertFalse(settings.FOOTER_ACCESSIBILITY_STATEMENT_ENABLED)
-        self.assertFalse(settings.FOOTER_PRIVACY_NOTICE_ENABLED)
+        # Load the settings file afresh with neither variable set, so the default is what is tested.
+        settings_file = Path(__file__).resolve().parents[1] / "webcaf" / "settings.py"
+        environment = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"FOOTER_ACCESSIBILITY_STATEMENT_ENABLED", "FOOTER_PRIVACY_NOTICE_ENABLED"}
+        }
+        # A developer's webcaf/.env must not decide the result, so it is not read.
+        with patch.dict(os.environ, environment, clear=True), patch("environ.Env.read_env"):
+            loaded = runpy.run_path(str(settings_file))
+
+        self.assertIs(loaded["FOOTER_ACCESSIBILITY_STATEMENT_ENABLED"], False)
+        self.assertIs(loaded["FOOTER_PRIVACY_NOTICE_ENABLED"], False)
 
     def test_footer_has_the_crown_licence_and_copyright(self):
         footer = self.footer_of(self.client.get(reverse("index")))
@@ -249,6 +390,12 @@ class FooterTest(BaseViewTest):
         self.assertIn("govuk-footer__crown", footer)
         self.assertIn("Open Government Licence v3.0", footer)
         self.assertIn("© Crown copyright", footer)
+        self.assertIn('href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"', footer)
+        self.assertIn(
+            'href="https://www.nationalarchives.gov.uk/information-management/re-using-public-sector-information/'
+            'uk-government-licensing-framework/crown-copyright/"',
+            footer,
+        )
         self.assertNotIn("Data usage policy", footer)
 
     def test_footer_is_the_same_signed_in_and_signed_out(self):

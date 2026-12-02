@@ -16,7 +16,7 @@
                         {% for item in items %}
                             {% if item.active %}
                                 <li class="govuk-service-navigation__item govuk-service-navigation__item--active">
-                                    <a class="govuk-service-navigation__link" href="{{ item.url }}" aria-current="true">
+                                    <a class="govuk-service-navigation__link" href="{{ item.url }}" aria-current="{{ item.aria_current }}">
                                         <strong class="govuk-service-navigation__active-fallback">{{ item.label }}</strong>
                                     </a>
                                 </li>
