@@ -281,6 +281,39 @@ class SignedInLayoutTest(BaseViewTest):
         self.assertNotContains(response, "<b>Jo</b>")
         self.assertNotContains(response, "<i>Big</i>")
 
+    def test_a_section_page_opens_as_the_first_request_without_a_session_profile(self):
+        # The profile is chosen before the page checks permissions, so a signed-in
+        # person can go straight to a section without visiting the Dashboard first.
+        first_pages = {
+            "cyber_advisor": ["view-systems", "view-draft-assessments", "tip:list", "view-profiles"],
+            "organisation_lead": ["view-draft-assessments", "tip:list", "view-profiles"],
+            "organisation_user": ["view-draft-assessments", "tip:list"],
+        }
+        for role, url_names in first_pages.items():
+            _, profile = self._login_with_role(role, self.test_organisation)
+            for url_name in url_names:
+                client = Client()
+                client.force_login(profile.user)
+                self.assertNotIn("current_profile_id", client.session)
+
+                response = client.get(reverse(url_name))
+
+                with self.subTest(role=role, page=url_name):
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(client.session["current_profile_id"], profile.id)
+                    self.assertContains(response, f"&middot; {profile.organisation.name}")
+
+    def test_dashboard_is_current_on_the_review_list(self):
+        # Dashboard takes assessors and reviewers to the review list.
+        for role in ["assessor", "reviewer"]:
+            client, _ = self._login_with_role(role, self.test_organisation)
+
+            response = client.get(reverse("review-list"))
+
+            with self.subTest(role=role):
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.current_sections(response), ["Dashboard"])
+
     def test_one_membership_and_no_session_profile_shows_the_council_and_sections(self):
         # Signed in, but no page has chosen a profile yet: the header chooses it,
         # the same way the Dashboard does, and every section it shows then opens.

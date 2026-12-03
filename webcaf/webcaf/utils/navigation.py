@@ -55,7 +55,8 @@ def _allowed_by(check_name: str) -> Callable[[Optional[UserProfile]], bool]:
 # The sections of the service, in navigation order. Until the new screens are
 # built, each opens the existing page that does the same job.
 NAVIGATION_ITEMS: tuple[NavigationItem, ...] = (
-    NavigationItem("Dashboard", "my-account", _everyone_signed_in),
+    # Assessors and reviewers land on the review list, so it is their Dashboard.
+    NavigationItem("Dashboard", "my-account", _everyone_signed_in, also_current_on=("review-list",)),
     NavigationItem(
         "Services and systems",
         "view-systems",
