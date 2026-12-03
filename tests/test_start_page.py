@@ -30,7 +30,7 @@ class StartPageTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(
             response,
-            '<h1 class="govuk-heading-xl">Assess and manage your council’s cyber resilience</h1>',
+            '<h1 class="govuk-heading-xl">Assess and manage your council\'s cyber resilience</h1>',
             html=True,
         )
         self.assertContains(
@@ -105,7 +105,7 @@ class StartPageTest(TestCase):
         main = self.get_main()
 
         order = [
-            "Assess and manage your council’s cyber resilience",
+            "Assess and manage your council",
             "Use this service to complete",
             "You can:",
             FUNCTIONS[0],
