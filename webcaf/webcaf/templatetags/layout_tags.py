@@ -37,7 +37,7 @@ def signed_in_identity(context) -> dict[str, str]:
     if user is None or not user.is_authenticated:
         return {}
 
-    profile = SessionUtil.get_current_user_profile(request)
+    profile = SessionUtil.resolve_current_user_profile(request)
     return {
         "name": user.get_full_name().strip() or user.email or user.get_username(),
         "organisation": profile.organisation.name if profile else "",
@@ -64,7 +64,7 @@ def navigation_items(context) -> list[dict[str, object]]:
             # GOV.UK Frontend: "page" on the section's own page, "true" on its inner pages.
             "aria_current": "page" if item.is_page(current_view_name) else "true",
         }
-        for item in navigation_items_for(SessionUtil.get_current_user_profile(request))
+        for item in navigation_items_for(SessionUtil.resolve_current_user_profile(request))
     ]
 
 

@@ -281,21 +281,26 @@ class SignedInLayoutTest(BaseViewTest):
         self.assertNotContains(response, "<b>Jo</b>")
         self.assertNotContains(response, "<i>Big</i>")
 
-    def test_without_a_session_profile_every_section_shown_still_opens(self):
-        # Before the Dashboard has picked a profile, the pages have none to work with,
-        # so the header must not offer sections that would then refuse the person.
-        for role in ["cyber_advisor", "organisation_lead", "organisation_user"]:
+    def test_one_membership_and_no_session_profile_shows_the_council_and_sections(self):
+        # Signed in, but no page has chosen a profile yet: the header chooses it,
+        # the same way the Dashboard does, and every section it shows then opens.
+        expected = {
+            "cyber_advisor": ["Dashboard", "Services and systems", "Assessments", "Improvement plan", "People"],
+            "organisation_lead": ["Dashboard", "Assessments", "Improvement plan", "People"],
+            "organisation_user": ["Dashboard", "Assessments", "Improvement plan"],
+        }
+        for role, labels in expected.items():
             _, profile = self._login_with_role(role, self.test_organisation)
             client = Client()
             client.force_login(profile.user)
+            self.assertNotIn("current_profile_id", client.session)
 
             response = client.get(reverse("help"))
 
             with self.subTest(role=role):
-                self.assertEqual([label for label, _ in self.navigation(response)], ["Dashboard"])
-                self.assertNotContains(response, "&middot;")
-                # The header only reads; choosing the profile is the Dashboard's job.
-                self.assertNotIn("current_profile_id", client.session)
+                self.assertContains(response, f"&middot; {profile.organisation.name}")
+                self.assertEqual([label for label, _ in self.navigation(response)], labels)
+                self.assertEqual(client.session["current_profile_id"], profile.id)
                 for label, url in self.navigation(response):
                     self.assertEqual(client.get(url).status_code, 200, label)
 
@@ -444,6 +449,17 @@ class SharedLayoutTest(BaseViewTest):
                 continue
             with self.subTest(template=name):
                 self.assertIsNone(block.search(template.read_text()), "overrides the shared header or footer block")
+
+    def test_every_page_title_keeps_the_service_name(self):
+        # A page that sets its own title must keep base.html's suffix with {{ block.super }}.
+        title_block = re.compile(r"{%\s*block\s+title\s*%}(.*?){%\s*endblock", re.S)
+        for template in TEMPLATES_DIR.rglob("*.html"):
+            name = template.relative_to(TEMPLATES_DIR).as_posix()
+            if name == "base.html" or name.startswith("admin/"):
+                continue
+            for body in title_block.findall(template.read_text()):
+                with self.subTest(template=name):
+                    self.assertIn("block.super", body, "replaces the title without the service name")
 
     def test_each_kind_of_page_renders_the_shared_partials_once(self):
         lead, _ = self._login_with_role("organisation_lead", self.test_organisation)
