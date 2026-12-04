@@ -46,6 +46,24 @@ class GoogleAnalyticsContextProcessorTest(SimpleTestCase):
 
 
 class GoogleAnalyticsTemplateTest(SimpleTestCase):
+    def test_gtm_noscript_requires_explicit_valid_consent(self):
+        for cookies, allowed in [
+            ({}, False),
+            ({"cookies_accepted": "true"}, False),
+            ({"cookies_preference_set": "true", "cookies_accepted": "invalid"}, False),
+            ({"cookies_preference_set": "true", "cookies_accepted": "false"}, False),
+            ({"cookies_preference_set": "true", "cookies_accepted": "true"}, True),
+        ]:
+            with self.subTest(cookies=cookies):
+                request = RequestFactory().get("/")
+                request.COOKIES = cookies
+                request.user = AnonymousUser()
+                request.csp_nonce = "test-nonce"
+                with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": "GTM-TEST"}):
+                    html = render_to_string("base.html", request=request)
+
+                self.assertEqual("googletagmanager.com/ns.html" in html, allowed)
+
     def test_ga4_tag_is_inert_until_cookie_consent(self):
         request = RequestFactory().get("/")
         request.user = AnonymousUser()

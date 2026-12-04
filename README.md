@@ -253,6 +253,22 @@ Targeted Improvement Plan views use `BaseTipMixin` in `webcaf/webcaf/tip/util.py
 are read-only for everyone. The model restricts approval and rejection to Django staff users. In Django admin, either
 the `can_approve_tip` or `can_reject_tip` permission currently grants access to both actions.
 
+## Cookie consent
+
+The Start page shows the cookie notice until a valid preference is saved. Accept, Reject and the settings form
+submit to `/public/cookies/`, then redirect to that page with a one-time confirmation. Settings remain available
+through the footer, including before sign-in and without JavaScript. The success banner links back to the page
+the person came from, with a Start-page fallback when no safe origin is available. The return destination is
+validated as same-host and carried through validation, redirects and repeated saves; external URLs are rejected.
+
+The consent contract shared with analytics is `cookies_preference_set=true` together with
+`cookies_accepted=true` (accept) or `cookies_accepted=false` (reject). Missing or invalid values are not consent.
+Both cookies are host-only, use the root path and SameSite=Lax, and persist for 365 days via the Django setting
+`COOKIE_PREFERENCE_MAX_AGE`. They are Secure on HTTPS and when the deployed session-cookie policy requires it;
+they remain readable by the analytics JavaScript. Essential cookies are unaffected by either choice.
+
+Run the cookie browser scenarios with `make behave FEATURE_TEST_ARGS="-i cookies.feature"`.
+
 ## Analytics export
 
 See [Data export](docs/DATA_EXPORT.md) for the analytics JSON structure, identifiers, S3 object paths, and
