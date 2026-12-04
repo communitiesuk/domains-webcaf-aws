@@ -178,7 +178,14 @@ class CookieSettingsTest(TestCase):
             "https://external.example/path",
             "//external.example/path",
             "///external.example/path",
+            "////external.example/path",
             "/\\external.example/path",
+            "http://testserver//external.example/path",
+            "https://testserver//external.example/path",
+            "https://testserver///external.example/path",
+            "https://testserver//external.example/path?section=contact#support",
+            r"https://testserver/\external.example/path",
+            r"https://testserver/\\external.example/path",
             "https://testserver.external.example/path",
             "http://testserver@external.example/path",
             "javascript:alert(1)",
@@ -199,6 +206,24 @@ class CookieSettingsTest(TestCase):
                 )
                 self.assertEqual(response.redirect_chain, [(self.cookies_url, 302)])
                 self.assertEqual(response.context["cookie_return_url"], self.start_url)
+
+    def test_pending_confirmation_cannot_render_an_external_normalized_return_link(self):
+        for destination in [
+            "https://testserver//external.example/path",
+            r"https://testserver/\external.example/path",
+        ]:
+            with self.subTest(destination=destination):
+                # Leave the flash message pending, then open a crafted settings URL.
+                self.save_preference("false")
+                response = self.client.get(self.cookies_url, {"return_to": destination})
+
+                self.assertContains(response, 'id="success-banner"')
+                self.assertContains(
+                    response,
+                    f'<a id="cookie-success-back-link" class="govuk-link" href="{self.start_url}">'
+                    "Go back to the page you were looking at</a>",
+                    html=True,
+                )
 
     def test_same_host_absolute_return_url_is_normalized_before_rendering(self):
         response = self.client.post(

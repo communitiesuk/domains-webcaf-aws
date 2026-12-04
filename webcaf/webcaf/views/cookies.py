@@ -29,7 +29,10 @@ class CookieSettingsView(FormView):
             parsed = urlsplit(destination)
             path = parsed.path or "/"
             if path.startswith("/") and path.rstrip("/") != reverse("cookies").rstrip("/"):
-                return urlunsplit(("", "", path, parsed.query, parsed.fragment))
+                return_url = urlunsplit(("", "", path, parsed.query, parsed.fragment))
+                # Removing the host can turn slash/backslash paths into external links.
+                if url_has_allowed_host_and_scheme(return_url, allowed_hosts=set()):
+                    return return_url
         return reverse("index")
 
     def get_context_data(self, **kwargs):
