@@ -15,6 +15,7 @@ from govuk_onelogin_django.utils import get_one_login_logout_url
 from requests import RequestException
 
 from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
+from webcaf.webcaf.utils.cookies import get_analytics_preference
 from webcaf.webcaf.utils.session import SessionUtil
 
 
@@ -25,6 +26,11 @@ class Index(TemplateView):
     """
 
     template_name = "index.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["show_cookie_banner"] = get_analytics_preference(self.request.COOKIES) is None
+        return context
 
 
 class AuthenticationErrorView(TemplateView):
