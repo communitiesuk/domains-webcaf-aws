@@ -538,8 +538,8 @@ if SENTRY_DSN:
         before_send_span=scrub_span_headers,
     )
 
-# sets session timeout at 90 minutes
-USER_IDLE_TIMEOUT = 90 * 60
+# sets session timeout at 15 minutes
+USER_IDLE_TIMEOUT = 15 * 60
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
