@@ -1,42 +1,41 @@
 {% extends "base.html" %}
 
+{% block title %}Get help {{ block.super }}{% endblock %}
+
 {% block content %}
     <div class="govuk-grid-row">
         <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-l">Get help with the CAF for local government</h1>
 
-            <h1 class="govuk-heading-l">
-                Help
-            </h1>
-
-            <p class="govuk-body">GovAssure uses the <a class="govuk-link" href="https://www.ncsc.gov.uk/collection/cyber-assessment-framework/introduction-to-caf" target="new">
-                National Cyber Security Centre's Cyber Assessment Framework (CAF) (opens in new tab)</a>
-                to obtain an objective understanding of government cyber security as set out in the
-                <a class="govuk-link" href="https://www.gov.uk/government/publications/government-cyber-security-strategy-2022-to-2030/government-cyber-security-strategy-2022-to-2030-html" target="new">
-                Government Cyber Security Strategy (opens in new tab)</a>.
+            <h2 class="govuk-heading-m">Read the guidance</h2>
+            <p class="govuk-body">
+                <a href="{{ guidance_url }}" class="govuk-link" target="_blank" rel="noreferrer noopener">Read the CAF for local government guidance (opens in new tab)</a>
             </p>
-            <div class="govuk-inset-text">
-                For assessments in 2025-26, GovAssure is using <a href="https://www.ncsc.gov.uk/files/Cyber%20Assessment%20Framework%20V3.2.pdf" target="_blank">CAF version 3.2 (opens in new tab)</a>. Please be aware that this is not the latest version published by NCSC.
-            </div>
-            <p class="govuk-body">Visit <a class="govuk-link" href="https://www.security.gov.uk/policy-and-guidance/govassure/" target="_blank">security.gov.uk (opens in new tab)</a> for full GovAssure guidance. </p>
 
-            <p class="govuk-body">WebCAF is the digital service that allows:</p>
-            <ul class="govuk-list govuk-list--bullet">
-                <li>government organisations to provide a self-assessment against the CAF </li>
-                <li>third-party reviewers to review self-assessments and provide their own assessment</li>
-            </ul>
+            <h2 class="govuk-heading-m">Contact the CAF team</h2>
+            <p class="govuk-body">
+                Email <a href="mailto:caf@localdigital.gov.uk" class="govuk-link">caf@localdigital.gov.uk</a>
+                to ask a question, report a problem or share feedback.
+            </p>
+            <p class="govuk-body">We aim to reply within 5 working days.</p>
 
-            <p class="govuk-body">For information on how your data is used in GovAssure, visit the <a href="{% url 'data-usage-policy' %}">data usage page</a>.</p>
+            <h2 class="govuk-heading-m">Watch previous webinars</h2>
+            <p class="govuk-body">
+                MHCLG has run webinars on the CAF and the independent assurance process.
+            </p>
+            <p class="govuk-body">
+                <a href="{{ webinars_url }}" class="govuk-link" target="_blank" rel="noreferrer noopener">Watch previous webinars on the Local Digital website (opens in new tab)</a>
+            </p>
 
-            <h2 class="govuk-heading-m">Contact the GovAssure team</h2>
-            <h3 class="govuk-heading-s">Email</h3>
-            <ul class="govuk-list">
-            <li><a class="govuk-link" href="#">govassure@dsit.gov.uk</a></li>
-            <li>For general GovAssure enquiries</li>
-            </ul>
-            <ul class="govuk-list">
-            <li><a class="govuk-link" href="#">webcaf@dsit.gov.uk</a></li>
-            <li>For feedback or issues with WebCAF</li>
-            </ul>
+            <h2 class="govuk-heading-m">Contact your WARP</h2>
+            <p class="govuk-body">
+                Your Warning, Advice and Reporting Point (WARP) supports councils with local cyber issues
+                and how they are dealt with.
+            </p>
+
+            <h2 class="govuk-heading-m">Give feedback</h2>
+            <p class="govuk-body">Tell us what worked, what did not and what is missing.</p>
+            <a href="{{ feedback_url }}" role="button" draggable="false" class="govuk-button govuk-button--secondary" data-module="govuk-button">Give feedback</a>
         </div>
     </div>
 {% endblock %}
