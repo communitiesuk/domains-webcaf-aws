@@ -551,6 +551,16 @@ SEND_ASSESSMENT_COMPLETION_EMAILS = ENVIRONMENT in ["staging", "prod"]
 FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMENT_ENABLED", default=False)
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
 
+# Get help page links. The guidance and webinar addresses are still to be
+# confirmed, and the feedback form is not built yet, so each one can be
+# changed per environment without a code change.
+GET_HELP_GUIDANCE_URL = env.str(
+    "GET_HELP_GUIDANCE_URL",
+    default="https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/",
+)
+GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="https://www.localdigital.gov.uk/")
+GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="#")
+
 # The CAF framework a new assessment starts on. WebCAF supports both
 # CAF 3.2 and CAF 4.0; this is the default, not the version of WebCAF.
 DEFAULT_CAF_FRAMEWORK = "caf40"

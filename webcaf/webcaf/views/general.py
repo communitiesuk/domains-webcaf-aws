@@ -8,6 +8,7 @@ from django.contrib.auth import logout as django_logout
 from django.shortcuts import redirect
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.views.generic import FormView, TemplateView
@@ -25,6 +26,41 @@ class Index(TemplateView):
     """
 
     template_name = "index.html"
+
+
+@method_decorator(never_cache, name="dispatch")
+class GetHelpView(TemplateView):
+    """
+    Get help page, reached from the footer of every page.
+    """
+
+    template_name = "help.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["breadcrumbs"] = [{"url": self.back_url(), "text": "Back", "class": "govuk-back-link"}]
+        context["guidance_url"] = settings.GET_HELP_GUIDANCE_URL
+        context["webinars_url"] = settings.GET_HELP_WEBINARS_URL
+        context["feedback_url"] = settings.GET_HELP_FEEDBACK_URL
+        return context
+
+    def back_url(self) -> str:
+        """
+        The page the person came from, when it is a WebCAF page.
+
+        The Referer header is set by the browser and can hold any address, so
+        it is only used when it points at this site. Otherwise the link goes to
+        the dashboard (signed in) or the start page (signed out).
+        """
+        referrer = self.request.META.get("HTTP_REFERER", "")
+        on_this_site = url_has_allowed_host_and_scheme(
+            referrer, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure()
+        )
+        # A referrer without a host ("/page", "page") is not what a browser sends.
+        if on_this_site and referrer.startswith(("http://", "https://")):
+            if referrer != self.request.build_absolute_uri():
+                return referrer
+        return reverse("my-account" if self.request.user.is_authenticated else "index")
 
 
 class AuthenticationErrorView(TemplateView):
