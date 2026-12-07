@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from csp.constants import NONCE, NONE, SELF
 from django.core.exceptions import ImproperlyConfigured
@@ -53,10 +54,24 @@ ENVIRONMENT = env.str("ENVIRONMENT", default=None)
 
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
+ENTRA_ADMIN_ENABLED = env.bool("ENTRA_ADMIN_ENABLED", default=False)
+ENTRA_ADMIN_TENANT_ID = env.str("ENTRA_ADMIN_TENANT_ID", default="")
+ENTRA_ADMIN_CLIENT_ID = env.str("ENTRA_ADMIN_CLIENT_ID", default="")
+ENTRA_ADMIN_CLIENT_SECRET = env.str("ENTRA_ADMIN_CLIENT_SECRET", default="")
+ENTRA_ADMIN_REDIRECT_URI = env.str("ENTRA_ADMIN_REDIRECT_URI", default="")
+if ENTRA_ADMIN_ENABLED:
+    try:
+        ENTRA_ADMIN_TENANT_ID = str(UUID(ENTRA_ADMIN_TENANT_ID))
+        ENTRA_ADMIN_CLIENT_ID = str(UUID(ENTRA_ADMIN_CLIENT_ID))
+    except ValueError:
+        raise ImproperlyConfigured("Entra Admin requires a tenant ID and client ID") from None
+    if not ENTRA_ADMIN_CLIENT_SECRET.strip() or not ENTRA_ADMIN_REDIRECT_URI:
+        raise ImproperlyConfigured("Entra Admin requires a client secret and redirect URI")
+
 # Application definition
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    "webcaf.admin_config.WebcafAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -73,7 +88,7 @@ INSTALLED_APPS = [
     "axes",
 ]
 
-AUTHENTICATION_BACKENDS = (
+AUTHENTICATION_BACKENDS: tuple[str, ...] = (
     "webcaf.auth.OIDCBackend",
     "axes.backends.AxesStandaloneBackend",
     "django.contrib.auth.backends.ModelBackend",
@@ -87,7 +102,7 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "webcaf.entra_admin.WebcafAuthenticationMiddleware",
     "webcaf.middleware.RequestLoggingMiddleware",
     "axes.middleware.AxesMiddleware",
     "django_otp.middleware.OTPMiddleware",
@@ -270,8 +285,12 @@ LOGGING = {
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
-        # The client logs raw Notify response messages. Application logging in
-        # webcaf.webcaf.notification records a redacted error instead.
+        # Keep raw identity provider responses and authorisation codes out of logs.
+        "msal": {
+            "handlers": ["discard"],
+            "propagate": False,
+        },
+        # The application records a redacted error for raw Notify responses.
         "notifications_python_client": {
             "handlers": ["discard"],
             "level": "DEBUG",
@@ -458,6 +477,9 @@ NOTIFY_TIP_APPROVED_TEMPLATE_ID = env.str("NOTIFY_TIP_APPROVED_TEMPLATE_ID", "")
 NOTIFY_TIP_REJECTED_TEMPLATE_ID = env.str("NOTIFY_TIP_REJECTED_TEMPLATE_ID", "")
 NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "")
 
+if ENTRA_ADMIN_ENABLED:
+    AUTHENTICATION_BACKENDS += ("webcaf.entra_admin.EntraAdminBackend",)
+
 OIDC_RP_SCOPES = env.str("OIDC_RP_SCOPES", "openid email profile")
 OIDC_RP_SIGN_ALGO = env.str("OIDC_RP_SIGN_ALGO", "RS256")
 if DEBUG:
@@ -490,28 +512,10 @@ AXES_LOCKOUT_TEMPLATE = "429.html"
 SENTRY_DSN = env.str("SENTRY_DSN", default=None)
 if SENTRY_DSN:
     import sentry_sdk
+    from sentry_sdk.integrations.logging import ignore_logger, ignore_logger_for_events
     from sentry_sdk.types import SamplingContext
 
-    def scrub_headers(event, hint):
-        request = event.get("request", {})
-        headers = request.get("headers", {})
-
-        # remove or redact your header(s)
-        if "X-Cf-Key" in headers:
-            del headers["X-Cf-Key"]
-
-        # write headers back
-        request["headers"] = headers
-        event["request"] = request
-
-        return event
-
-    def scrub_span_headers(span, hint):
-        # sentry-sdk 3 sends traces as spans and puts each request header in
-        # a span attribute, so X-Cf-Key is removed here as well as from events.
-        span.get("attributes", {}).pop("http.request.header.x-cf-key", None)
-
-        return span
+    from webcaf.sentry import is_entra_callback, scrub_sentry_event, scrub_sentry_span
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """
@@ -520,6 +524,9 @@ if SENTRY_DSN:
         :param: sampling_context: Internal interface from Sentry for sampling callback
         :return: sampling rate
         """
+        if is_entra_callback(sampling_context.get("wsgi_environ", {}).get("PATH_INFO", "")):
+            return 0.0
+
         # Disable health Check trace sampling
         if (
             sampling_context["transaction_context"]["name"] == "generic WSGI request"
@@ -530,16 +537,25 @@ if SENTRY_DSN:
             # Any other trace sampling rate - prod: 100%, non-prod: 20%
             return 0.2 if ENVIRONMENT != "prod" else 1.0
 
+    for logger_name in ("msal", "msal.*"):
+        ignore_logger_for_events(logger_name)
+        ignore_logger(logger_name)
+
     sentry_sdk.init(
         dsn=SENTRY_DSN,
         environment=ENVIRONMENT,
         traces_sampler=traces_sampler,
-        before_send=scrub_headers,
-        before_send_span=scrub_span_headers,
+        before_send=scrub_sentry_event,
+        before_send_span=scrub_sentry_span,
+        data_collection={
+            "stack_frame_variables": False,
+            "url_query_params": {"mode": "off"},
+        },
     )
 
 # sets session timeout at 90 minutes
 USER_IDLE_TIMEOUT = 90 * 60
+ENTRA_ADMIN_IDLE_TIMEOUT = 15 * 60
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 

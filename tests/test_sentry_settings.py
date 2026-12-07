@@ -10,7 +10,7 @@ DUMMY_CF_KEY = "dummy-cf-key-value"
 # module is imported and only when SENTRY_DSN is set. Sentry's transport is
 # replaced with one that keeps what would be sent, so nothing leaves the test.
 PROBE = """
-import io, json, sys
+import io, json, logging, sys
 from unittest.mock import patch
 
 patch("environ.Env.read_env").start()
@@ -66,13 +66,14 @@ def handler500(request):
     return HttpResponse("error", status=500)
 
 
-urlpatterns = [path("ok/", ok), path("boom/", boom), path("", ok)]
+urlpatterns = [path("ok/", ok), path("boom/", boom), path("admin/entra/callback/", boom), path("", ok)]
 
 
-def call(app, pathname, user_agent):
+def call(app, pathname, user_agent, query_string=""):
     environ = {
         "REQUEST_METHOD": "GET",
         "PATH_INFO": pathname,
+        "QUERY_STRING": query_string,
         "SERVER_NAME": "testserver",
         "SERVER_PORT": "80",
         "wsgi.url_scheme": "http",
@@ -92,7 +93,9 @@ with override_settings(ROOT_URLCONF=__name__, MIDDLEWARE=[], ALLOWED_HOSTS=["*"]
     app = WSGIHandler()
     call(app, "/ok/", "Mozilla/5.0")
     call(app, "/", "ELB-HealthChecker/2.0")
+    logging.getLogger("msal.oauth2cli.oauth2").error("dummy-msal-provider-error")
     call(app, "/boom/", "Mozilla/5.0")
+    call(app, "/admin/entra/callback/", "Mozilla/5.0", "code=entra-test-auth-code")
     sentry_sdk.flush()
 
 sampler = options["traces_sampler"]
@@ -114,6 +117,7 @@ print(
             "options": sorted(options),
             "health_check_rate": rate("ELB-HealthChecker/2.0"),
             "normal_rate": rate("Mozilla/5.0"),
+            "data_collection": options["data_collection"],
             "sent": sent,
         },
         default=str,
@@ -168,6 +172,15 @@ class SentrySettingsTests(unittest.TestCase):
         user_agents = {span["attributes"]["http.request.header.user-agent"]["value"][0] for span in request_spans}
         self.assertEqual(user_agents, {"Mozilla/5.0"})
         self.assertEqual(len(request_spans), 2)
+
+    def test_entra_callback_and_sensitive_data_are_excluded(self):
+        data_collection = self.result["data_collection"]
+        self.assertFalse(data_collection["stack_frame_variables"])
+        self.assertEqual(data_collection["url_query_params"]["mode"], "off")
+        sent = json.dumps(self.result["sent"])
+        self.assertNotIn("/admin/entra/callback/", sent)
+        self.assertNotIn("entra-test-auth-code", sent)
+        self.assertNotIn("dummy-msal-provider-error", sent)
 
     def test_x_cf_key_is_not_sent_in_spans_or_events(self):
         self.assertTrue(spans(self.result), "expected the normal requests to be traced")
