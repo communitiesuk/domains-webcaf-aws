@@ -83,7 +83,7 @@ from webcaf.webcaf.views.sections import (
     ShowSubmissionConfirmationView,
     ViewSubmittedAssessment,
 )
-from webcaf.webcaf.views.session_expired import session_expired
+from webcaf.webcaf.views.session_expired import session_expired, signed_out
 from webcaf.webcaf.views.system import (
     CreateOrSkipSystemView,
     EditSystemView,
@@ -222,6 +222,7 @@ urlpatterns = [
     path("review/", TemplateView.as_view(template_name="assessor-index.html"), name="assessor-index"),
     path("peer-review/", TemplateView.as_view(template_name="peer-review-index.html"), name="peer-review-index"),
     path("session-expired/", session_expired, name="session-expired"),
+    path("signed-out/", signed_out, name="signed-out"),
     path(
         "authentication-error/",
         AuthenticationErrorView.as_view(),

@@ -1,4 +1,5 @@
 import logging
+import time
 from functools import wraps
 from typing import Any
 from urllib.parse import urlencode
@@ -17,6 +18,11 @@ from requests import RequestException
 from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
 from webcaf.webcaf.utils.session import SessionUtil
 
+# Set at sign-out when the browser leaves for the provider. The provider returns to the
+# start page address, so the start page uses it to show the sign-out confirmation instead.
+SIGNED_OUT_SESSION_KEY = "signed_out_at"
+SIGNED_OUT_RETURN_SECONDS = 5 * 60
+
 
 @method_decorator(never_cache, name="dispatch")
 class Index(TemplateView):
@@ -25,6 +31,17 @@ class Index(TemplateView):
     """
 
     template_name = "index.html"
+
+    def get(self, request, *args, **kwargs):
+        signed_out_at = request.session.pop(SIGNED_OUT_SESSION_KEY, None)
+        if (
+            signed_out_at
+            and not request.user.is_authenticated
+            and time.time() - signed_out_at < SIGNED_OUT_RETURN_SECONDS
+        ):
+            # Redirect before anything is rendered, so the start page is never seen.
+            return redirect("signed-out")
+        return super().get(request, *args, **kwargs)
 
 
 class AuthenticationErrorView(TemplateView):
@@ -150,4 +167,8 @@ def logout_view(request):
             logout_url = f"{settings.OIDC_OP_LOGOUT_ENDPOINT}?{query}"
 
     django_logout(request)
-    return redirect(logout_url or "index")
+    if not logout_url:
+        return redirect("signed-out")
+    # The old session is gone; this starts an empty one that only remembers the sign-out.
+    request.session[SIGNED_OUT_SESSION_KEY] = time.time()
+    return redirect(logout_url)

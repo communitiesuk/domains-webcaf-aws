@@ -131,6 +131,18 @@ does not control IA's return URL; it remains available for generic OIDC provider
 IA's `from_app` parameter displays a confirmation page rather than immediately
 clearing the session, so WebCAF does not use it for this redirect.
 
+WebCAF shows its own confirmation, “You have signed out”, at `/signed-out/`. Because
+IA returns to `app_url` (the start page address), `/logout/` leaves a short-lived
+marker in a new, empty session before redirecting to IA. When the browser comes back
+to `/` within five minutes, WebCAF redirects to `/signed-out/` before rendering
+anything, so the start page is not shown. The same applies to the other providers,
+which also return to `/`. When no provider logout URL is available, `/logout/`
+redirects straight to `/signed-out/`. This relies on IA returning to `/` in the same
+browser; it is not yet confirmed against the deployed IA service.
+
+After the inactivity timeout WebCAF ends its own session and shows “You have been
+signed out” at `/session-expired/`. It does not end the IA session.
+
 Automated tests verify the generated request. Confirm the deployed IA service's
 logout behaviour and registered `app_url` during local and sandbox verification.
 

@@ -11,9 +11,8 @@ Key behaviors:
 - Resets the `last_activity` timestamp in the session on each request.
 - Excludes the session expiration URL (`session-expired`) and the logout
   URL (`expire-session`) from the timeout logic to prevent redirect loops.
-- Includes a special case for the root path (`/`): if a user times out
-  on the root path (e.g., from a closed tab), their session is flushed
-  without a redirect to avoid unnecessary page loads.
+- Applies to every page, including the start page (`/`), so someone who
+  returns after the timeout always sees the automatic sign-out page.
 """
 
 import logging
@@ -65,21 +64,9 @@ class CafSessionTimeoutMiddleware:
                 timeout_seconds = settings.USER_IDLE_TIMEOUT
 
                 if last_activity and (time.time() - last_activity) > timeout_seconds:
-                    user_id = request.user.pk
-                    # Special case: If the user times out on the root path,
-                    # likely from a closed tab, just flush the session
-                    # without redirecting.
-                    if request.path == "/":
-                        logger.info("User %s timed out on root path. Flushing session.", user_id)
-                        request.session.flush()
-                        # Continue processing the request (now as an anonymous user)
-                        response = self.get_response(request)
-                        return response
-                    else:
-                        # For all other pages, redirect to the explicit
-                        # session expiration page.
-                        logger.info("User %s timed out. Redirecting to expire-session.", user_id)
-                        return redirect("session-expired")
+                    # The session expiration page ends the session and tells the person.
+                    logger.info("User %s timed out. Redirecting to session-expired.", request.user.pk)
+                    return redirect("session-expired")
 
                 # Update the last activity time for the current request
                 # Use debug level for this as it's frequent
