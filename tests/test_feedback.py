@@ -1,13 +1,22 @@
 """CS-845: the Give feedback form, its validation and the confirmation page."""
 
+from unittest.mock import patch
+
 from django.contrib.auth.models import User
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from webcaf.webcaf.models import Feedback
+from webcaf.webcaf.notification import NotifyError, NotifyFailure, NotifyFailureCategory
 
 FORM_URL = "/feedback/"
 SENT_URL = "/feedback/sent/"
+SEND = "webcaf.webcaf.views.feedback.send_notify_email"
+LOGGER = "webcaf.webcaf.views.feedback"
+TEXT = "The save button is hard to find."
+EMAIL = "person@example.gov.uk"
+notify_on = override_settings(NOTIFY_FEEDBACK_TEMPLATE_ID="feedback-template", FEEDBACK_NOTIFY_EMAIL="support@example.gov.uk")
 
 
 @override_settings(DEBUG=False)
@@ -17,7 +26,7 @@ class FeedbackTestCase(TestCase):
         self.client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
         return user
 
-    def post(self, feedback="The save button is hard to find.", **data):
+    def post(self, feedback=TEXT, **data):
         return self.client.post(FORM_URL, {"feedback": feedback, "email": "", **data})
 
     def assert_field_error(self, response, field_id: str, message: str):
@@ -157,3 +166,135 @@ class FeedbackValidationTest(FeedbackTestCase):
 
         self.assertContains(response, "&lt;script&gt;alert(1)&lt;/script&gt;")
         self.assertNotContains(response, "<script>alert(1)</script>")
+
+
+class FeedbackSaveAndNotifyTest(FeedbackTestCase):
+    @notify_on
+    def test_feedback_is_saved_before_notify_is_called(self):
+        saved_when_notify_ran = []
+
+        def record_saved_rows(*args, **kwargs):
+            saved_when_notify_ran.append(list(Feedback.objects.values_list("text", "email")))
+            return [{"id": "notification-id"}]
+
+        with patch(SEND, side_effect=record_saved_rows) as send:
+            response = self.post(email=EMAIL)
+
+        self.assertRedirects(response, SENT_URL)
+        self.assertEqual(saved_when_notify_ran, [[(TEXT, EMAIL)]])
+        send.assert_called_once()
+        recipients, personalisation, template_id = send.call_args.args
+        self.assertEqual(recipients, ["support@example.gov.uk"])
+        self.assertEqual(template_id, "feedback-template")
+        self.assertEqual(personalisation["feedback"], TEXT)
+        self.assertEqual(personalisation["reply_email"], EMAIL)
+        self.assertEqual(personalisation["submitter"], "Not signed in")
+        self.assertEqual(send.call_args.kwargs, {"max_retries": 0})
+
+    @notify_on
+    def test_notify_success_records_when_the_email_was_accepted(self):
+        with patch(SEND, return_value=[{"id": "notification-id"}]):
+            self.post()
+
+        self.assertIsNotNone(Feedback.objects.get().notified_at)
+
+    @notify_on
+    def test_notify_email_says_when_the_person_was_signed_in_and_gave_no_email(self):
+        self.sign_in()
+
+        with patch(SEND, return_value=[{"id": "notification-id"}]) as send:
+            self.post()
+
+        personalisation = send.call_args.args[1]
+        self.assertEqual(personalisation["submitter"], "Signed in")
+        self.assertEqual(personalisation["reply_email"], "Not given")
+        self.assertNotIn(EMAIL, str(personalisation))
+
+    @notify_on
+    def test_notify_failure_keeps_the_feedback_and_still_confirms(self):
+        failure = NotifyError([NotifyFailure(NotifyFailureCategory.SERVER_ERROR, status_code=500)])
+
+        with patch(SEND, side_effect=failure), self.assertLogs(LOGGER, level="ERROR") as logs:
+            response = self.post(email=EMAIL)
+
+        self.assertRedirects(response, SENT_URL)
+        feedback = Feedback.objects.get()
+        self.assertEqual((feedback.text, feedback.email), (TEXT, EMAIL))
+        self.assertIsNone(feedback.notified_at)
+        self.assertEqual(
+            logs.output,
+            [f"ERROR:{LOGGER}:Feedback {feedback.pk} saved but its email to the support mailbox failed (server_error)"],
+        )
+
+    @notify_on
+    def test_notify_unexpected_error_keeps_the_feedback_and_still_confirms(self):
+        with patch(SEND, side_effect=RuntimeError(f"{TEXT} {EMAIL}")), self.assertLogs(LOGGER, level="ERROR") as logs:
+            response = self.post(email=EMAIL)
+
+        self.assertRedirects(response, SENT_URL)
+        self.assertEqual(Feedback.objects.count(), 1)
+        self.assertIn("(RuntimeError)", logs.output[0])
+        self.assertNotIn(TEXT, logs.output[0])
+        self.assertNotIn(EMAIL, logs.output[0])
+
+    @override_settings(NOTIFY_FEEDBACK_TEMPLATE_ID="")
+    def test_notify_is_not_called_while_the_template_is_not_set(self):
+        with patch(SEND) as send:
+            response = self.post()
+
+        self.assertRedirects(response, SENT_URL)
+        send.assert_not_called()
+        self.assertIsNone(Feedback.objects.get().notified_at)
+
+    @notify_on
+    def test_notify_is_not_called_for_invalid_feedback(self):
+        with patch(SEND) as send:
+            self.post(feedback="")
+            self.post(feedback="a" * 256)
+            self.post(email="not-an-email")
+
+        send.assert_not_called()
+        self.assertEqual(Feedback.objects.count(), 0)
+
+    @notify_on
+    def test_save_failure_shows_an_error_and_no_confirmation(self):
+        with (
+            patch.object(Feedback.objects, "create", side_effect=DatabaseError(f"{TEXT} {EMAIL}")),
+            patch(SEND) as send,
+            self.assertLogs(LOGGER, level="ERROR") as logs,
+        ):
+            response = self.post(email=EMAIL)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertTemplateUsed(response, "500.html")
+        self.assertContains(response, "Sorry, there is a problem with the service", status_code=500)
+        self.assertNotContains(response, "Thank you for your feedback", status_code=500)
+        send.assert_not_called()
+        self.assertEqual(logs.output, [f"ERROR:{LOGGER}:Feedback could not be saved (DatabaseError)"])
+        # The confirmation page stays closed.
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
+
+class FeedbackConfirmationTest(FeedbackTestCase):
+    def test_confirmation_page_text(self):
+        response = self.client.get(self.post().url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "feedback/confirmation.html")
+        self.assertContains(response, '<h1 class="govuk-panel__title">Thank you for your feedback</h1>', html=True)
+        self.assertContains(response, '<div class="govuk-panel__body">We read every response.</div>', html=True)
+        self.assertContains(
+            response,
+            '<p class="govuk-body">If you gave an email address, we may contact you about what you said.</p>',
+            html=True,
+        )
+        self.assertContains(response, ">Back to the service</a>")
+        self.assertNotContains(response, TEXT)
+
+    def test_confirmation_page_does_not_open_before_feedback_is_sent(self):
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
+    def test_confirmation_page_does_not_open_after_invalid_feedback(self):
+        self.post(feedback="")
+
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
