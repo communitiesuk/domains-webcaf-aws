@@ -22,7 +22,9 @@ SEND = "webcaf.webcaf.views.feedback.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
 TEXT = "The save button is hard to find."
 EMAIL = "person@example.gov.uk"
-notify_on = override_settings(NOTIFY_FEEDBACK_TEMPLATE_ID="feedback-template", FEEDBACK_NOTIFY_EMAIL="support@example.gov.uk")
+notify_on = override_settings(
+    NOTIFY_FEEDBACK_TEMPLATE_ID="feedback-template", FEEDBACK_NOTIFY_EMAIL="support@example.gov.uk"
+)
 
 
 LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -60,8 +62,7 @@ class FeedbackFormPageTest(FeedbackTestCase):
         self.assertContains(response, '<h1 class="govuk-heading-l">Give feedback on this service</h1>', html=True)
         self.assertContains(
             response,
-            '<p class="govuk-body">Tell us what worked, what did not, or what is missing. '
-            "We read every response.</p>",
+            '<p class="govuk-body">Tell us what worked, what did not, or what is missing. We read every response.</p>',
             html=True,
         )
         self.assertContains(response, ">Your feedback</label>")
@@ -521,7 +522,10 @@ class FeedbackPrivacyTest(FeedbackTestCase):
         }
 
     def test_privacy_sentry_event_for_a_feedback_page_has_no_feedback_or_email(self):
-        for url in ["https://webcaf.example.gov.uk/public/feedback/", "https://webcaf.example.gov.uk/public/feedback/sent/"]:
+        for url in [
+            "https://webcaf.example.gov.uk/public/feedback/",
+            "https://webcaf.example.gov.uk/public/feedback/sent/",
+        ]:
             with self.subTest(url=url):
                 event = scrub_feedback_event(self.sentry_event(url), {})
 
@@ -605,7 +609,10 @@ class FeedbackPrivacyTest(FeedbackTestCase):
 
     def test_privacy_analytics_scripts_never_hold_the_feedback_or_email(self):
         for analytics_id in ["G-XXXXXXXXXX", "GTM-TEST"]:
-            with self.subTest(analytics_id=analytics_id), patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": analytics_id}):
+            with (
+                self.subTest(analytics_id=analytics_id),
+                patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": analytics_id}),
+            ):
                 error_page = self.post(feedback=TEXT + "a" * 255, email=EMAIL)
                 confirmation = self.client.get(self.post(email=EMAIL).url)
 
