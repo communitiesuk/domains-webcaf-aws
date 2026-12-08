@@ -298,3 +298,74 @@ class FeedbackConfirmationTest(FeedbackTestCase):
         self.post(feedback="")
 
         self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
+
+class FeedbackBackToTheServiceTest(FeedbackTestCase):
+    def back_link(self, url: str) -> str:
+        return (
+            f'<a href="{url}" role="button" draggable="false" class="govuk-button govuk-button--secondary" '
+            'data-module="govuk-button">Back to the service</a>'
+        )
+
+    def send_from(self, referrer: str | None):
+        """Open the form from a page, send feedback and return the confirmation page."""
+        headers = {"referer": referrer} if referrer else {}
+        self.client.get(FORM_URL, headers=headers)
+        return self.client.get(self.post().url)
+
+    def test_back_returns_a_signed_in_person_to_the_page_they_came_from(self):
+        self.sign_in()
+
+        response = self.send_from("http://testserver/view-systems/?page=2")
+
+        self.assertContains(response, self.back_link("/view-systems/?page=2"), html=True)
+        self.assertEqual(Feedback.objects.get().source_path, "/view-systems/")
+
+    def test_back_goes_to_the_start_page_when_signed_out(self):
+        for referrer in [None, "http://testserver/public/help/", "http://testserver/view-systems/"]:
+            with self.subTest(referrer=referrer):
+                response = self.send_from(referrer)
+
+                self.assertContains(response, self.back_link("/"), html=True)
+
+    def test_back_goes_to_the_dashboard_when_signed_in_and_the_page_is_not_known(self):
+        self.sign_in()
+
+        response = self.send_from(None)
+
+        self.assertContains(response, self.back_link("/my-account/"), html=True)
+        self.assertEqual(Feedback.objects.get().source_path, "")
+
+    def test_back_never_leaves_the_site_or_goes_to_a_page_that_does_not_exist(self):
+        self.sign_in()
+        for referrer in [
+            "https://example.com/view-systems/",
+            "http://testserver.example.com/view-systems/",
+            "http://testserver//example.com/",
+            "//example.com/view-systems/",
+            "/view-systems/",
+            "javascript:alert(1)",
+            "http://testserver/no-such-page/",
+        ]:
+            with self.subTest(referrer=referrer):
+                response = self.send_from(referrer)
+
+                self.assertContains(response, self.back_link("/my-account/"), html=True)
+
+    def test_back_keeps_the_first_page_when_the_form_is_reloaded_or_fails_validation(self):
+        self.sign_in()
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/view-systems/"})
+        self.post(feedback="")
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/feedback/"})
+
+        response = self.client.get(self.post().url)
+
+        self.assertContains(response, self.back_link("/view-systems/"), html=True)
+
+    def test_back_forgets_an_earlier_page_when_the_form_is_opened_directly(self):
+        self.sign_in()
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/view-systems/"})
+
+        response = self.send_from(None)
+
+        self.assertContains(response, self.back_link("/my-account/"), html=True)

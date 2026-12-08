@@ -1,13 +1,15 @@
 import logging
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import DatabaseError, transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
-from django.urls import reverse, reverse_lazy
+from django.urls import Resolver404, resolve, reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.generic import FormView, TemplateView
 
@@ -20,6 +22,33 @@ logger = logging.getLogger(__name__)
 
 # Set once feedback is saved, so the confirmation page cannot be opened on its own.
 SENT_SESSION_KEY = "feedback_sent"
+# The WebCAF page the form was opened from, for Back to the service.
+RETURN_SESSION_KEY = "feedback_return_url"
+
+
+def referring_page(request: HttpRequest) -> str | None:
+    """
+    The WebCAF page the person came from, as a path, or None.
+
+    The Referer header is set by the browser and can hold any address, so it is
+    used only when it is a page of this site that exists.
+    """
+    referrer = request.META.get("HTTP_REFERER", "")
+    if not referrer.startswith(("http://", "https://")):
+        return None
+    if not url_has_allowed_host_and_scheme(
+        referrer, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return None
+    parts = urlsplit(referrer)
+    # A path such as //example.com would leave the site when used as a link.
+    if not url_has_allowed_host_and_scheme(parts.path, allowed_hosts=None):
+        return None
+    try:
+        resolve(parts.path)
+    except Resolver404:
+        return None
+    return f"{parts.path}?{parts.query}" if parts.query else parts.path
 
 
 def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
@@ -54,6 +83,15 @@ class FeedbackView(FormView):
     form_class = FeedbackForm
     success_url = reverse_lazy("feedback-sent")
 
+    def get(self, request, *args, **kwargs):
+        page = referring_page(request)
+        if page is None:
+            request.session.pop(RETURN_SESSION_KEY, None)
+        elif not page.startswith(reverse("feedback")):
+            # Reloading the form or coming back from the confirmation keeps the first page.
+            request.session[RETURN_SESSION_KEY] = page
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["max_length"] = Feedback.MAX_LENGTH
@@ -62,7 +100,11 @@ class FeedbackView(FormView):
     def form_valid(self, form):
         try:
             with transaction.atomic():
-                feedback = Feedback.objects.create(text=form.cleaned_data["feedback"], email=form.cleaned_data["email"])
+                feedback = Feedback.objects.create(
+                    text=form.cleaned_data["feedback"],
+                    email=form.cleaned_data["email"],
+                    source_path=self.request.session.get(RETURN_SESSION_KEY, "").partition("?")[0][:255],
+                )
         except DatabaseError as error:
             # Handled here, not raised: an unhandled error would carry the form to Sentry.
             logger.error("Feedback could not be saved (%s)", type(error).__name__)
@@ -87,5 +129,11 @@ class FeedbackSentView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["back_url"] = reverse("my-account" if self.request.user.is_authenticated else "index")
+        context["back_url"] = self.back_url()
         return context
+
+    def back_url(self) -> str:
+        """The page the form was opened from when signed in; the start page when signed out."""
+        if not self.request.user.is_authenticated:
+            return reverse("index")
+        return self.request.session.get(RETURN_SESSION_KEY) or reverse("my-account")
