@@ -51,6 +51,12 @@ def open_settings(context):
     context.page.goto(context.config.userdata["base_url"] + "/public/cookies/")
 
 
+@step('I navigate directly to "{path}"')
+def navigate_cookie_entry(context, path):
+    context.cookie_origin_path = path
+    context.page.goto(context.config.userdata["base_url"] + path)
+
+
 @step("I refresh cookie settings")
 def refresh_settings(context):
     context.page.reload()
@@ -120,7 +126,8 @@ def selected_without_confirmation(context, preference):
 
 @then("cookie settings has no selection or confirmation")
 def unselected_settings(context):
-    expect(context.page).to_have_url(context.config.userdata["base_url"] + "/public/cookies/")
+    cookies_url = re.escape(context.config.userdata["base_url"] + "/public/cookies/")
+    expect(context.page).to_have_url(re.compile(rf"{cookies_url}(?:\?.*)?$"))
     expect(context.page.get_by_role("heading", name="Cookies", exact=True)).to_be_visible()
     expect(context.page.get_by_role("heading", name="Essential cookies", exact=True)).to_be_visible()
     expect(context.page.get_by_role("heading", name="Analytics cookies (optional)", exact=True)).to_be_visible()
@@ -150,7 +157,8 @@ def without_javascript(context, preference):
     browser_context = context.browser.new_context(java_script_enabled=False)
     try:
         page = browser_context.new_page()
-        page.goto(context.config.userdata["base_url"] + "/")
+        origin = context.config.userdata["base_url"] + "/public/help/?source=no-javascript"
+        page.goto(origin)
         action = "Accept" if preference == "true" else "Reject"
         page.get_by_role("button", name=f"{action} analytics cookies").click()
         expect(page.locator("#success-banner")).to_be_visible()
@@ -161,7 +169,7 @@ def without_javascript(context, preference):
         expect(page.locator("#success-banner")).to_be_visible()
         expect(page.get_by_role("radio", name=RADIO_LABELS[other], exact=True)).to_be_checked()
         page.get_by_role("link", name="Go back to the page you were looking at", exact=True).click()
-        expect(page).to_have_url(context.config.userdata["base_url"] + "/")
+        expect(page).to_have_url(origin)
         expect(page.locator("#cookie-banner")).to_have_count(0)
     finally:
         browser_context.close()

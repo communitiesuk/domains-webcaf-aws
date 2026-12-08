@@ -255,8 +255,13 @@ the `can_approve_tip` or `can_reject_tip` permission currently grants access to 
 
 ## Cookie consent
 
-The Start page shows the cookie notice until a valid preference is saved. Accept, Reject and the settings form
-submit to `/public/cookies/`, then redirect to that page with a one-time confirmation. Settings remain available
+When optional analytics is configured with a valid `GOOGLE_ANALYTICS_ID`, the shared layout shows the cookie notice on
+every WebCAF page until a valid preference is saved, including direct public-page and bookmarked signed-in entry.
+The Cookies page itself and PDFs never show the notice. If analytics is disabled or its ID is invalid, only essential
+cookies are used and no notice is shown; the Cookies page remains available.
+
+Accept, Reject and the settings form submit to `/public/cookies/`, then redirect to that page with a one-time confirmation.
+The banner actions carry the originating page so users can return there after saving. Settings remain available
 through the footer, including before sign-in and without JavaScript. The success banner links back to the page
 the person came from, with a Start-page fallback when no safe origin is available. The return destination is
 validated as same-host and carried through validation, redirects and repeated saves; external URLs are rejected.

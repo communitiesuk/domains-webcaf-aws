@@ -11,6 +11,59 @@ Feature: Cookie notice and settings
     And a button with text "Reject analytics cookies"
     And link with text "View cookies"
 
+  Scenario: The notice follows users across pages until a choice is saved
+    When I navigate directly to "/public/help/"
+    Then the cookie notice is below the service navigation and above the phase banner
+    When I navigate directly to "/public/privacy/"
+    Then the cookie notice is below the service navigation and above the phase banner
+    And no analytics preference has been saved
+
+  Scenario Outline: Choices on a direct Help entry return users to Help
+    When I open the help page before cookie settings
+    Then the cookie notice is below the service navigation and above the phase banner
+    When click button with text "<action> analytics cookies"
+    Then the analytics preference "<preference>" is saved and confirmed
+    And the confirmation links back to the originating page
+    When I follow the cookie confirmation return link
+    Then I am back on the originating page
+    And the cookie notice is absent
+    When I navigate directly to "/public/privacy/"
+    Then the cookie notice is absent
+
+    Examples:
+      | action | preference |
+      | Accept | true       |
+      | Reject | false      |
+
+  Scenario: View cookies preserves a non-Start origin through saving
+    When I open the help page before cookie settings
+    And click link with text "View cookies"
+    Then cookie settings has no selection or confirmation
+    When I choose analytics preference "false"
+    And click button with text "Save cookie settings"
+    Then the analytics preference "false" is saved and confirmed
+    And the confirmation links back to the originating page
+    When I follow the cookie confirmation return link
+    Then I am back on the originating page
+    And the cookie notice is absent
+
+  @one_login
+  Scenario: Signed-in users entering a bookmarked page can make a choice there
+    Given Organisation "Ministry of Agriculture" of type "ministerial-department" exists with systems "System 1"
+    And the user "admin@example.gov.uk" exists
+    And User "admin@example.gov.uk" has the profile "GovAssure lead" assigned in "Ministry of Agriculture"
+    When the user signs in with One Login as "admin@example.gov.uk"
+    Then page contains text "My GovAssure lead account" in header
+    And the cookie notice is below the service navigation and above the phase banner
+    When I navigate directly to "/my-account/view-draft-assessments/"
+    Then the cookie notice is below the service navigation and above the phase banner
+    When click button with text "Reject analytics cookies"
+    Then the analytics preference "false" is saved and confirmed
+    And the confirmation links back to the originating page
+    When I follow the cookie confirmation return link
+    Then I am back on the originating page
+    And the cookie notice is absent
+
   Scenario Outline: Both banner choices navigate to Cookies with the same confirmation
     When click button with text "<action> analytics cookies"
     Then the analytics preference "<preference>" is saved and confirmed
@@ -91,7 +144,7 @@ Feature: Cookie notice and settings
       | true       |
       | false      |
 
-  Scenario Outline: Both journeys work without JavaScript
+  Scenario Outline: Both journeys work from a direct Help entry without JavaScript
     Then the cookie journey works without JavaScript for "<preference>"
 
     Examples:

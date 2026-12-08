@@ -13,20 +13,24 @@ Configure this GitHub Environment variable in the **Sandbox** environment:
 GOOGLE_ANALYTICS_ID=<Sandbox GA4 measurement ID>
 ```
 
-The Sandbox deployment workflow passes the variable to the ECS task. Staging and production workflows do not pass a
-Google Analytics ID, so this change does not enable GA4 in those environments.
+The Sandbox and dev deployment workflows pass their environment's `GOOGLE_ANALYTICS_ID` to the ECS task. Staging and
+production workflows do not pass a Google Analytics ID.
 
 ## Consent behaviour
 
 The GA4 and GTM script snippets are rendered with an inert script type. They are activated only when both
-`cookies_preference_set=true` and `cookies_accepted=true` are present. Users can save their choice through the Start-page
-cookie banner or the Cookies settings page at `/public/cookies/`.
+`cookies_preference_set=true` and `cookies_accepted=true` are present. When optional analytics is configured, the shared
+layout shows the cookie notice on every WebCAF page until a valid preference is saved, including direct Help-page or
+bookmarked signed-in entry. The Cookies page at `/public/cookies/` is exempt because its form serves the same purpose;
+PDFs are also excluded. No notice is shown when `GOOGLE_ANALYTICS_ID` is absent or invalid, but the Cookies page remains
+available. Users can save a choice through either the notice or the Cookies settings form.
 
 - Acceptance is stored as `cookies_preference_set=true` together with `cookies_accepted=true`.
 - Rejection is stored as `cookies_preference_set=true` together with `cookies_accepted=false` and leaves analytics inactive.
   Submitting rejection also stops a running GA4 tag before the page navigates, so it cannot send further events.
 - A standalone `cookies_accepted=true` cookie is **not** sufficient consent. Missing, invalid or incomplete preference
-  values leave analytics inactive and cause the notice to appear when the user next opens Start.
+  values leave analytics inactive and, where optional analytics is configured, show the notice on every eligible page
+  until a valid choice is saved.
 
 A previous acceptance is honoured only while the valid two-cookie pair is retained. The GTM no-JavaScript iframe also
 requires this acceptance pair. Essential cookies remain enabled for either choice. See
@@ -52,12 +56,15 @@ After deploying to Sandbox:
 1. Open Start in a fresh browser profile with developer tools open. Enable **Preserve log** in the Network panel.
 2. Confirm that the notice appears, no requests to `googletagmanager.com/gtag/js` or GA4 `collect` endpoints occur, and
    the Application panel shows no `_ga` cookies or `webcaf_analytics_previous_page` session-storage value.
+   Repeat with fresh preferences when opening Help or a bookmarked signed-in page directly. Confirm the notice appears
+   without visiting Start. Open Cookies directly and confirm there is no notice above its settings form.
 3. Set only `cookies_accepted=true`, leaving `cookies_preference_set` absent, and reload Start. Confirm that analytics
    remains inactive and the notice still appears. Repeat with only `cookies_preference_set=true`, and with invalid
    preference values; neither incomplete nor invalid preferences should enable analytics.
 4. Choose **Reject analytics cookies**. Confirm that `cookies_preference_set=true` and `cookies_accepted=false` are saved,
-   the Cookies page shows the confirmation, and analytics remains inactive. Reopen the browser with the same profile
-   and check that it remembers the rejection.
+   the Cookies page shows the confirmation, and analytics remains inactive. Follow the confirmation return link and
+   confirm it returns to the originating page with no notice. Other WebCAF pages should no longer show the notice either.
+   Reopen the browser with the same profile and check that it remembers the rejection.
 5. Open Cookies through the footer, select **Use cookies that measure my website use**, and choose **Save cookie settings**.
    Confirm that both `cookies_preference_set=true` and `cookies_accepted=true` are saved, and a request to
    `https://www.googletagmanager.com/gtag/js?id=<measurement-id>` succeeds. To check banner acceptance as well, clear both
@@ -69,8 +76,8 @@ After deploying to Sandbox:
 7. Inspect the `dl` (`page_location`) and `dr` (`page_referrer`) parameters. Confirm both use `/analytics/<route-name>`,
    with no names, email addresses, database IDs, query strings, fragments, or authentication values.
 8. Confirm the page view in the Sandbox GA4 data stream's Realtime report. To use DebugView, first enable debug mode
-   with the Google Analytics Debugger browser extension. The dedicated measurement ID distinguishes Sandbox traffic
-   from traffic sent to other data streams.
+   with the Google Analytics Debugger browser extension. If dev and Sandbox share the stream, use the hostname in
+   `page_location` to distinguish Sandbox events.
 9. With GA4 active on the Cookies page, clear the Network log, select **Do not use cookies that measure my website use**,
    and save. Confirm no GA4 requests start from the submitting page or on the confirmation page. Confirm the rejection
    pair is saved, both GA4 cookies and the session-storage value are gone, and navigation doesn't recreate them.

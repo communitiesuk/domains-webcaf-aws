@@ -2,10 +2,12 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.contrib.auth.models import User
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.contrib.auth.models import AnonymousUser, User
+from django.template.loader import render_to_string
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
+from tests.test_views.base_view_test import BaseViewTest
 from webcaf.webcaf.utils.cookies import get_analytics_preference
 
 
@@ -28,6 +30,7 @@ class AnalyticsPreferenceTest(SimpleTestCase):
 
 class CookieSettingsTest(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": "G-XXXXXXXXXX"}))
         self.start_url = reverse("index")
         self.cookies_url = reverse("cookies")
 
@@ -45,14 +48,14 @@ class CookieSettingsTest(TestCase):
                 html=True,
             )
 
-    def test_first_visit_has_notice_between_header_and_phase_banner_without_analytics_config(self):
-        with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": ""}):
-            response = self.client.get(self.start_url)
+    def test_first_visit_has_notice_between_header_and_phase_banner(self):
+        response = self.client.get(self.start_url)
 
         self.assertContains(response, "Cookies on Assess and manage your council’s cyber resilience")
         self.assertContains(response, "Accept analytics cookies")
         self.assertContains(response, "Reject analytics cookies")
-        self.assertContains(response, f'href="{self.cookies_url}">View cookies</a>')
+        query = urlencode({"return_to": self.start_url})
+        self.assertContains(response, f'href="{self.cookies_url}?{query}">View cookies</a>')
         self.assertContains(response, f'<form method="post" action="{self.cookies_url}" data-cookie-preference-form>')
         html = response.content.decode()
         self.assertLess(html.index("</header>"), html.index('id="cookie-banner"'))
@@ -63,17 +66,72 @@ class CookieSettingsTest(TestCase):
         self.assertNotIn("cookies_accepted", response.cookies)
         self.assertNotIn("cookies_preference_set", response.cookies)
 
-    def test_notice_is_only_on_start_page(self):
-        for route in ["cookies", "help", "privacy", "accessibility", "assessor-index", "peer-review-index"]:
+    def test_notice_appears_on_each_public_entry_page_until_a_choice_is_saved(self):
+        for route in ["index", "help", "privacy", "accessibility", "assessor-index", "peer-review-index"]:
             with self.subTest(route=route):
-                self.assertNotContains(self.client.get(reverse(route)), 'id="cookie-banner"')
+                self.assertContains(self.client.get(reverse(route)), 'id="cookie-banner"')
+
+    def test_notice_is_hidden_on_settings_get_invalid_post_and_success(self):
+        for response in [
+            self.client.get(self.cookies_url),
+            self.client.post(self.cookies_url, {}),
+            self.save_preference("false", follow=True),
+        ]:
+            self.assertNotContains(response, 'id="cookie-banner"')
+
+    def test_no_notice_without_optional_analytics_but_settings_remain_available(self):
+        for analytics_id in ["", "invalid-id"]:
+            with self.subTest(analytics_id=analytics_id):
+                with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": analytics_id}):
+                    for route in ["index", "help", "privacy"]:
+                        response = self.client.get(reverse(route))
+                        self.assertNotContains(response, 'id="cookie-banner"')
+                        self.assertNotContains(response, "data-analytics-script")
+                        self.assertContains(response, f'href="{self.cookies_url}"')
+                    response = self.client.get(self.cookies_url)
+                    self.assertContains(response, "Save cookie settings")
+                    self.assertNotContains(response, 'id="cookie-banner"')
+
+    def test_banner_is_not_rendered_in_pdfs(self):
+        request = RequestFactory().get(reverse("help"))
+        request.user = AnonymousUser()
+        html = render_to_string("base.html", {"pdf_printing": True}, request=request)
+        self.assertNotIn('id="cookie-banner"', html)
+
+    def test_banner_actions_preserve_the_origin_without_requiring_a_referrer(self):
+        origin = reverse("help") + "?section=contact&from=bookmark"
+        response = self.client.get(origin)
+        self.assertContains(response, f'<input type="hidden" name="return_to" value="{origin}">', html=True)
+        query = urlencode({"return_to": origin})
+        self.assertContains(
+            response,
+            f'<a class="govuk-link" href="{self.cookies_url}?{query}">View cookies</a>',
+            html=True,
+        )
+        response = self.client.get(self.cookies_url, {"return_to": origin})
+        self.assertEqual(response.context["cookie_return_url"], origin)
+        for preference in ["true", "false"]:
+            with self.subTest(preference=preference):
+                response = self.client.post(
+                    self.cookies_url, {"analytics": preference, "return_to": origin}, follow=True
+                )
+                self.assertEqual(response.context["cookie_return_url"], origin)
+                self.assertContains(
+                    response,
+                    f'<a id="cookie-success-back-link" class="govuk-link" href="{origin}">'
+                    "Go back to the page you were looking at</a>",
+                    html=True,
+                )
+                self.assert_selected(response, preference)
+                self.assertNotContains(self.client.get(origin), 'id="cookie-banner"')
 
     def test_either_saved_preference_hides_notice(self):
         for preference in ["true", "false"]:
             with self.subTest(preference=preference):
                 self.client.cookies["cookies_preference_set"] = "true"
                 self.client.cookies["cookies_accepted"] = preference
-                self.assertNotContains(self.client.get(self.start_url), 'id="cookie-banner"')
+                for route in ["index", "help", "privacy", "assessor-index", "peer-review-index"]:
+                    self.assertNotContains(self.client.get(reverse(route)), 'id="cookie-banner"')
 
     def test_incomplete_or_invalid_preferences_do_not_hide_notice_or_select_radio(self):
         for cookies in [
@@ -86,7 +144,8 @@ class CookieSettingsTest(TestCase):
                 self.client.cookies.clear()
                 for name, value in cookies.items():
                     self.client.cookies[name] = value
-                self.assertContains(self.client.get(self.start_url), 'id="cookie-banner"')
+                for route in ["index", "help"]:
+                    self.assertContains(self.client.get(reverse(route)), 'id="cookie-banner"')
                 self.assert_selected(self.client.get(self.cookies_url), None)
 
     def test_ordinary_settings_visit_has_required_content_no_selection_and_no_confirmation(self):
@@ -402,3 +461,17 @@ class CookieSettingsTest(TestCase):
                 )
                 self.assertContains(response, 'id="success-banner"')
                 self.assert_selected(response, preference)
+
+
+class SignedInCookieNoticeTest(BaseViewTest):
+    def test_bookmarked_signed_in_pages_show_notice_until_a_preference_is_saved(self):
+        with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": "GTM-TEST"}):
+            for preference in ["true", "false"]:
+                client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+                for route in ["my-account", "view-draft-assessments", "view-profiles"]:
+                    with self.subTest(route=route, preference=preference):
+                        self.assertContains(client.get(reverse(route)), 'id="cookie-banner"')
+                client.post(reverse("cookies"), {"analytics": preference}, follow=True)
+                for route in ["my-account", "view-draft-assessments", "view-profiles"]:
+                    with self.subTest(route=route, preference=preference):
+                        self.assertNotContains(client.get(reverse(route)), 'id="cookie-banner"')
