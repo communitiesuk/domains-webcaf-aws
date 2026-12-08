@@ -312,6 +312,13 @@ class FeedbackConfirmationTest(FeedbackTestCase):
     def test_confirmation_page_does_not_open_before_feedback_is_sent(self):
         self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
 
+    def test_confirmation_page_closes_when_the_form_is_opened_again(self):
+        self.assertEqual(self.client.get(self.post().url).status_code, 200)
+
+        self.client.get(FORM_URL)
+
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
     def test_confirmation_page_does_not_open_after_invalid_feedback(self):
         self.post(feedback="")
 
@@ -427,6 +434,21 @@ class FeedbackAbuseProtectionTest(FeedbackTestCase):
 
         self.assert_refused(response)
         self.assertEqual(Feedback.objects.count(), 2)
+
+    def test_abuse_rate_limit_does_not_trust_a_header_that_skipped_the_proxies(self):
+        # One entry where two proxies are expected: the sender wrote it, so it is ignored
+        # and every request is counted against the connecting address.
+        for spoofed in ["10.0.0.1", "10.0.0.2", "10.0.0.3"]:
+            response = self.post_from(spoofed)
+
+        self.assert_refused(response)
+        self.assertEqual(Feedback.objects.count(), 2)
+
+    def test_abuse_rate_limit_uses_the_connecting_address_without_the_header(self):
+        for _ in range(3):
+            response = self.client.post(FORM_URL, {"feedback": TEXT, "email": ""})
+
+        self.assert_refused(response)
 
     def test_abuse_rate_limit_does_not_count_feedback_that_fails_validation(self):
         for _ in range(5):

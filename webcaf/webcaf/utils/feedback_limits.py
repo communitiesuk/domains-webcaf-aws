@@ -20,11 +20,13 @@ def client_address(request: HttpRequest) -> str:
     Each trusted proxy in front of the application appends the address it
     received the request from to X-Forwarded-For, so the client is counted from
     the right. Entries further left are written by the client and are not trusted.
+    A header with fewer entries than there are proxies did not come through
+    them, so every entry may be the client's own: the connecting address is used.
     """
     forwarded = [part.strip() for part in request.META.get("HTTP_X_FORWARDED_FOR", "").split(",") if part.strip()]
     proxies = settings.FEEDBACK_TRUSTED_PROXY_COUNT
-    if forwarded and proxies > 0:
-        return forwarded[-min(proxies, len(forwarded))]
+    if 0 < proxies <= len(forwarded):
+        return forwarded[-proxies]
     return request.META.get("REMOTE_ADDR", "")
 
 

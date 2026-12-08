@@ -85,6 +85,8 @@ class FeedbackView(FormView):
     success_url = reverse_lazy("feedback-sent")
 
     def get(self, request, *args, **kwargs):
+        # Opening the form again closes the confirmation page of an earlier submission.
+        request.session.pop(SENT_SESSION_KEY, None)
         page = referring_page(request)
         if page is None:
             request.session.pop(RETURN_SESSION_KEY, None)
