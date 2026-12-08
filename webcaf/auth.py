@@ -210,7 +210,6 @@ class LoginRequiredMiddleware:
             "/static/",
             "/media",
             "/public/",
-            "/feedback/",
             "/session-expired/",
             "/authentication-error/",
             "/logout/",

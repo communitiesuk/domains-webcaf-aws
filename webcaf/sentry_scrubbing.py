@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-FEEDBACK_PATH_PREFIX = "/feedback/"
+FEEDBACK_PATH_PREFIX = "/public/feedback/"
 
 
 def scrub_feedback_event(event, hint):

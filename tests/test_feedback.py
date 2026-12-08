@@ -16,8 +16,8 @@ from webcaf.sentry_scrubbing import scrub_feedback_event
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, NotifyFailure, NotifyFailureCategory
 
-FORM_URL = "/feedback/"
-SENT_URL = "/feedback/sent/"
+FORM_URL = "/public/feedback/"
+SENT_URL = "/public/feedback/sent/"
 SEND = "webcaf.webcaf.views.feedback.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
 TEXT = "The save button is hard to find."
@@ -370,7 +370,7 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.sign_in()
         self.client.get(FORM_URL, headers={"referer": "http://testserver/view-systems/"})
         self.post(feedback="")
-        self.client.get(FORM_URL, headers={"referer": "http://testserver/feedback/"})
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/feedback/"})
 
         response = self.client.get(self.post().url)
 
@@ -480,7 +480,7 @@ class FeedbackAbuseProtectionTest(FeedbackTestCase):
 
 
 class FeedbackPrivacyTest(FeedbackTestCase):
-    def sentry_event(self, url="https://webcaf.example.gov.uk/feedback/"):
+    def sentry_event(self, url="https://webcaf.example.gov.uk/public/feedback/"):
         frames = [{"function": "form_valid", "vars": {"form": f"<FeedbackForm {TEXT} {EMAIL}>"}}]
         return {
             "request": {
@@ -495,7 +495,7 @@ class FeedbackPrivacyTest(FeedbackTestCase):
         }
 
     def test_privacy_sentry_event_for_a_feedback_page_has_no_feedback_or_email(self):
-        for url in ["https://webcaf.example.gov.uk/feedback/", "https://webcaf.example.gov.uk/feedback/sent/"]:
+        for url in ["https://webcaf.example.gov.uk/public/feedback/", "https://webcaf.example.gov.uk/public/feedback/sent/"]:
             with self.subTest(url=url):
                 event = scrub_feedback_event(self.sentry_event(url), {})
 
