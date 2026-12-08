@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block title %}You cannot send feedback at the moment {{ block.super }}{% endblock %}
+
+{% block content %}
+    <div class="govuk-grid-row">
+        <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-l">You cannot send feedback at the moment</h1>
+            <p class="govuk-body">Too much feedback has been sent in a short time. Try again later.</p>
+            <p class="govuk-body">
+                If you need help now, email
+                <a href="mailto:caf@localdigital.gov.uk" class="govuk-link">caf@localdigital.gov.uk</a>.
+            </p>
+        </div>
+    </div>
+{% endblock %}

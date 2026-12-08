@@ -231,6 +231,9 @@ LOGGING = {
         "exclude_email_queries": {
             "()": "webcaf.logging_filters.ExcludeEmailQueriesFilter",
         },
+        "exclude_feedback_queries": {
+            "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -251,7 +254,7 @@ LOGGING = {
             "formatter": "verbose",
             # Child logger records bypass parent logger filters, but not the
             # emitting handler's filters. Keep application logging independent.
-            "filters": ["request_context", "exclude_email_queries"],
+            "filters": ["request_context", "exclude_email_queries", "exclude_feedback_queries"],
         },
         "discard": {
             "class": "logging.NullHandler",
@@ -266,7 +269,7 @@ LOGGING = {
         # Get SQL query logs in development
         "django.db.backends": {
             "handlers": ["database_console"],
-            "filters": ["exclude_email_queries"],
+            "filters": ["exclude_email_queries", "exclude_feedback_queries"],
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
@@ -461,6 +464,13 @@ NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "
 # its template ID is set.
 NOTIFY_FEEDBACK_TEMPLATE_ID = env.str("NOTIFY_FEEDBACK_TEMPLATE_ID", "")
 FEEDBACK_NOTIFY_EMAIL = env.str("FEEDBACK_NOTIFY_EMAIL", "caf@localdigital.gov.uk")
+# Feedback sent in each window: by one client address, and by everyone together.
+FEEDBACK_RATE_LIMIT_PER_CLIENT = env.int("FEEDBACK_RATE_LIMIT_PER_CLIENT", 5)
+FEEDBACK_RATE_LIMIT_TOTAL = env.int("FEEDBACK_RATE_LIMIT_TOTAL", 100)
+FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = env.int("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS", 3600)
+# Proxies in front of the application that append to X-Forwarded-For
+# (CloudFront and the load balancer). 0 uses the connecting address.
+FEEDBACK_TRUSTED_PROXY_COUNT = env.int("FEEDBACK_TRUSTED_PROXY_COUNT", 2)
 
 OIDC_RP_SCOPES = env.str("OIDC_RP_SCOPES", "openid email profile")
 OIDC_RP_SIGN_ALGO = env.str("OIDC_RP_SIGN_ALGO", "RS256")
@@ -496,6 +506,8 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
+    from webcaf.sentry_scrubbing import scrub_feedback_event
+
     def scrub_headers(event, hint):
         request = event.get("request", {})
         headers = request.get("headers", {})
@@ -508,7 +520,7 @@ if SENTRY_DSN:
         request["headers"] = headers
         event["request"] = request
 
-        return event
+        return scrub_feedback_event(event, hint)
 
     def scrub_span_headers(span, hint):
         # sentry-sdk 3 sends traces as spans and puts each request header in

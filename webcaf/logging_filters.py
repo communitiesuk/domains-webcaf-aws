@@ -15,6 +15,13 @@ class ExcludeEmailQueriesFilter(logging.Filter):
         return "@" not in record.getMessage()
 
 
+class ExcludeFeedbackQueriesFilter(logging.Filter):
+    """Do not log SQL for the feedback table: with DEBUG enabled it holds the feedback text."""
+
+    def filter(self, record):
+        return "webcaf_feedback" not in record.getMessage()
+
+
 class RequestLogFilter(logging.Filter):
     """
     Custom logging filter for enriching log records with contextual information.

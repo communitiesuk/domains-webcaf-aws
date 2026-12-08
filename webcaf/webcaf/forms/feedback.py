@@ -23,6 +23,9 @@ class FeedbackForm(forms.Form):
         error_messages={"invalid": EMAIL_FORMAT_ERROR, "max_length": EMAIL_FORMAT_ERROR},
     )
 
+    # Hidden from people; automated senders fill in every field they find.
+    contact_reference = forms.CharField(required=False)
+
     def clean_feedback(self) -> str:
         text = self.cleaned_data["feedback"]
         # Browsers submit a line break as two characters; the character count
