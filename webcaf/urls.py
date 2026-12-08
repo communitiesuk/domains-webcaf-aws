@@ -75,6 +75,7 @@ from webcaf.webcaf.views.assessor.review_assessment import (
     OutcomeView,
     ShowReportConfirmation,
 )
+from webcaf.webcaf.views.feedback import FeedbackSentView, FeedbackView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
 from webcaf.webcaf.views.sections import (
@@ -216,6 +217,9 @@ urlpatterns = [
         "sitemap.xml",
         TemplateView.as_view(template_name="sitemap.xml", content_type="application/xml"),
     ),
+    # Feedback is public so that people with sign-in problems can report them
+    path("feedback/", FeedbackView.as_view(), name="feedback"),
+    path("feedback/sent/", FeedbackSentView.as_view(), name="feedback-sent"),
     # Application pages that does not need login
     path("logout/", logout_view, name="logout"),
     path("", Index.as_view(), name="index"),
