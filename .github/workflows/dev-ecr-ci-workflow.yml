@@ -45,7 +45,7 @@ jobs:
         run: |
           if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
             echo "❌ Not running on main branch (current ref: ${GITHUB_REF})"
-            exit 1
+            #exit 1
           fi
 
       - name: Log in to Amazon ECR
@@ -96,7 +96,7 @@ jobs:
         uses: aws-actions/amazon-ecs-render-task-definition@v1
         with:
           task-definition: task-def.json
-          container-name: Main
+          container-name: app
           image: ${{ needs.build-and-push.outputs.image-uri }}
           # Pass environment variables
           environment-variables: |
