@@ -14,7 +14,7 @@
         </div>
         <form method="post" action="{% url 'cookies' %}">
             {% csrf_token %}
-            <input type="hidden" name="return_to" value="{% url 'index' %}">
+            <input type="hidden" name="return_to" value="{{ request.get_full_path }}">
             <div class="govuk-button-group">
                 <button type="submit" name="analytics" value="true" class="govuk-button" data-module="govuk-button">
                     Accept analytics cookies
@@ -24,7 +24,7 @@
                 </button>
             </div>
             <p class="govuk-body govuk-!-margin-bottom-0">
-                <a class="govuk-link" href="{% url 'cookies' %}">View cookies</a>
+                <a class="govuk-link" href="{% url 'cookies' %}?return_to={{ request.get_full_path|urlencode:'' }}">View cookies</a>
             </p>
         </form>
     </div>

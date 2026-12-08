@@ -9,6 +9,22 @@ from webcaf.context_processors import variable_page_content
 
 
 class GoogleAnalyticsContextProcessorTest(SimpleTestCase):
+    def test_context_controls_notice_on_any_page_except_cookies(self):
+        for analytics_id in ["G-XXXXXXXXXX", "GTM-TEST", "", "invalid"]:
+            for route in ["index", "help", "my-account", "cookies"]:
+                with self.subTest(analytics_id=analytics_id, route=route):
+                    request = SimpleNamespace(COOKIES={}, resolver_match=SimpleNamespace(view_name=route))
+                    with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": analytics_id}):
+                        context = variable_page_content(request)
+                    self.assertEqual(
+                        context["show_cookie_banner"],
+                        analytics_id in ["G-XXXXXXXXXX", "GTM-TEST"] and route != "cookies",
+                    )
+
+    def test_requestless_rendering_does_not_offer_cookie_controls(self):
+        with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": "G-XXXXXXXXXX"}):
+            self.assertFalse(variable_page_content(None)["show_cookie_banner"])
+
     def test_ga4_measurement_id_is_exposed_to_templates(self):
         with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": "G-XXXXXXXXXX"}):
             context = variable_page_content(None)

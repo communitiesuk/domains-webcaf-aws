@@ -19,13 +19,17 @@ Google Analytics ID, so this change does not enable GA4 in those environments.
 ## Consent behaviour
 
 The GA4 and GTM script snippets are rendered with an inert script type. They are activated only when both
-`cookies_preference_set=true` and `cookies_accepted=true` are present. Users can save their choice through the Start-page
-cookie banner or the Cookies settings page at `/public/cookies/`.
+`cookies_preference_set=true` and `cookies_accepted=true` are present. When optional analytics is configured, the shared
+layout shows the cookie notice on every WebCAF page until a valid preference is saved, including direct Help-page or
+bookmarked signed-in entry. The Cookies page at `/public/cookies/` is exempt because its form serves the same purpose;
+PDFs are also excluded. No notice is shown when `GOOGLE_ANALYTICS_ID` is absent or invalid, but the Cookies page remains
+available. Users can save a choice through either the notice or the Cookies settings form.
 
 - Acceptance is stored as `cookies_preference_set=true` together with `cookies_accepted=true`.
 - Rejection is stored as `cookies_preference_set=true` together with `cookies_accepted=false` and leaves analytics inactive.
 - A standalone `cookies_accepted=true` cookie is **not** sufficient consent. Missing, invalid or incomplete preference
-  values leave analytics inactive and cause the notice to appear when the user next opens Start.
+  values leave analytics inactive and, where optional analytics is configured, show the notice on every eligible page
+  until a valid choice is saved.
 
 A previous acceptance is honoured only while the valid two-cookie pair is retained. The GTM no-JavaScript iframe also
 requires this acceptance pair. Essential cookies remain enabled for either choice. See
@@ -46,11 +50,14 @@ After deploying to Sandbox:
 
 1. Open browser developer tools, clear both `cookies_preference_set` and `cookies_accepted`, and open Start.
 2. Confirm that the notice appears and no requests to `googletagmanager.com/gtag/js` or GA4 `collect` endpoints occur.
+   Navigate directly to Help and a bookmarked signed-in page; confirm the notice appears on both without visiting Start.
+   Open Cookies directly and confirm there is no notice above its settings form.
 3. Set only `cookies_accepted=true`, leaving `cookies_preference_set` absent, and reload Start. Confirm that analytics
    remains inactive and the notice still appears. Repeat with only `cookies_preference_set=true`, and with invalid
    preference values; neither incomplete nor invalid preferences should enable analytics.
 4. Choose **Reject analytics cookies**. Confirm that `cookies_preference_set=true` and `cookies_accepted=false` are saved,
-   the Cookies page shows the confirmation, and analytics remains inactive.
+   the Cookies page shows the confirmation, and analytics remains inactive. Follow the confirmation return link and
+   confirm it returns to the originating page with no notice. Other WebCAF pages should no longer show the notice either.
 5. Open Cookies through the footer, select **Use cookies that measure my website use**, and choose **Save cookie settings**.
    Confirm that both `cookies_preference_set=true` and `cookies_accepted=true` are saved, and a request to
    `https://www.googletagmanager.com/gtag/js?id=<measurement-id>` succeeds. To check banner acceptance as well, clear both
