@@ -68,6 +68,10 @@ class FeedbackFormPageTest(FeedbackTestCase):
         self.assertContains(response, "Do not include personal or security-sensitive information")
         self.assertContains(response, 'data-module="govuk-character-count" data-maxlength="255"')
         self.assertContains(response, "govuk-js-character-count")
+        # GOV.UK Frontend finds the count message by the textarea id followed by -info.
+        self.assertContains(response, 'id="id_feedback" name="feedback"')
+        self.assertContains(response, '<div id="id_feedback-info" class="govuk-hint govuk-character-count__message">')
+        self.assertContains(response, 'aria-describedby="id_feedback-info id_feedback-hint"')
         self.assertContains(response, "You can enter up to 255 characters")
         self.assertContains(response, ">Email address (optional)</label>")
         self.assertContains(response, "If you would like us to reply")

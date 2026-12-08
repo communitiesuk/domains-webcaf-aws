@@ -31,15 +31,16 @@
                 <div class="govuk-form-group govuk-character-count{% if form.feedback.errors %} govuk-form-group--error{% endif %}"
                      data-module="govuk-character-count" data-maxlength="{{ max_length }}">
                     <label class="govuk-label govuk-label--s" for="{{ form.feedback.id_for_label }}">Your feedback</label>
-                    <div id="feedback-hint" class="govuk-hint">Do not include personal or security-sensitive information</div>
+                    <div id="{{ form.feedback.id_for_label }}-hint" class="govuk-hint">Do not include personal or security-sensitive information</div>
                     {% for error in form.feedback.errors %}
-                        <p id="feedback-error" class="govuk-error-message">
+                        <p id="{{ form.feedback.id_for_label }}-error" class="govuk-error-message">
                             <span class="govuk-visually-hidden">Error:</span> {{ error }}
                         </p>
                     {% endfor %}
+                    {# The count message id must be the textarea id followed by -info, or the count does not start. #}
                     {# One line: white space inside a textarea is part of its value. #}
-                    <textarea class="govuk-textarea govuk-js-character-count{% if form.feedback.errors %} govuk-textarea--error{% endif %}" id="{{ form.feedback.id_for_label }}" name="{{ form.feedback.html_name }}" rows="5" aria-describedby="feedback-info feedback-hint{% if form.feedback.errors %} feedback-error{% endif %}">{{ form.feedback.value|default_if_none:"" }}</textarea>
-                    <div id="feedback-info" class="govuk-hint govuk-character-count__message">
+                    <textarea class="govuk-textarea govuk-js-character-count{% if form.feedback.errors %} govuk-textarea--error{% endif %}" id="{{ form.feedback.id_for_label }}" name="{{ form.feedback.html_name }}" rows="5" aria-describedby="{{ form.feedback.id_for_label }}-info {{ form.feedback.id_for_label }}-hint{% if form.feedback.errors %} {{ form.feedback.id_for_label }}-error{% endif %}">{{ form.feedback.value|default_if_none:"" }}</textarea>
+                    <div id="{{ form.feedback.id_for_label }}-info" class="govuk-hint govuk-character-count__message">
                         You can enter up to {{ max_length }} characters
                     </div>
                 </div>
