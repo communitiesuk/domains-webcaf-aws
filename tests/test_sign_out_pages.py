@@ -293,6 +293,18 @@ class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, BUTTON.format(url=reverse("admin:index")), html=True)
 
+    def test_sign_in_again_after_automatic_sign_out_lands_on_the_dashboard(self):
+        self.expire_session()
+        self.client.get(reverse("index"))
+
+        # A completed sign-in is sent to LOGIN_REDIRECT_URL, which is the dashboard.
+        self.assertEqual(settings.LOGIN_REDIRECT_URL, reverse("my-account"))
+        self.sign_in()
+        response = self.client.get(settings.LOGIN_REDIRECT_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request["PATH_INFO"], reverse("my-account"))
+
 
 @override_settings(SSO_MODE="dex", OIDC_OP_LOGOUT_ENDPOINT="")
 class PreviousSessionRefusedTest(SignOutPagesTestCase):
