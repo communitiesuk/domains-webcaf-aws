@@ -136,10 +136,11 @@ class FormViewWithBreadcrumbs(FormView):
 logout_view_logger = logging.getLogger("logout_view")
 
 
-@require_POST
-def logout_view(request):
-    """End the local session and, where possible, the active provider session."""
-    logout_view_logger.info("Logging out user %s", request.user.pk)
+def provider_logout_url(request):
+    """
+    The address that ends the provider session, or None when there is none to use.
+    Call it before the local session ends: some providers need a token held in it.
+    """
     logout_url = None
 
     if settings.SSO_MODE == "one-login":
@@ -165,6 +166,14 @@ def logout_view(request):
                 }
             )
             logout_url = f"{settings.OIDC_OP_LOGOUT_ENDPOINT}?{query}"
+    return logout_url
+
+
+@require_POST
+def logout_view(request):
+    """End the local session and, where possible, the active provider session."""
+    logout_view_logger.info("Logging out user %s", request.user.pk)
+    logout_url = provider_logout_url(request)
 
     django_logout(request)
     if not logout_url:
