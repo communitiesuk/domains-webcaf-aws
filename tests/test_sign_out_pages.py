@@ -164,6 +164,7 @@ class ManualSignOutJourneyTest(SignOutPagesTestCase):
         self.assertTemplateUsed(response, "index.html")
 
 
+@override_settings(SSO_MODE="dex", OIDC_OP_LOGOUT_ENDPOINT="")
 class AutomaticSignOutPageTest(SignOutPagesTestCase):
     def test_page_opens_without_a_session(self):
         response = self.client.get(reverse("session-expired"))
@@ -223,6 +224,74 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
 
         self.assertContains(response, BUTTON.format(url=reverse("admin:index")), html=True)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+
+@override_settings(
+    SSO_MODE="internal-access",
+    OIDC_OP_LOGOUT_ENDPOINT="https://example.test/sign-out",
+    OIDC_RP_CLIENT_ID="internal-access-client",
+    USER_IDLE_TIMEOUT=0.2,
+)
+class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
+    """AC2: automatic sign-out also ends the Internal Access session, so the next sign-in is fresh."""
+
+    PROVIDER_SIGN_OUT = "https://example.test/sign-out?to_client=internal-access-client"
+
+    def expire_session(self):
+        self.sign_in()
+        self.client.get(reverse("my-account"))
+        time.sleep(0.3)
+        response = self.client.get(reverse("my-account"))
+        self.assertRedirects(response, reverse("session-expired"), fetch_redirect_response=False)
+        return self.client.get(response.url)
+
+    def test_automatic_sign_out_ends_the_provider_session_then_shows_the_page(self):
+        response = self.expire_session()
+
+        # The browser leaves for Internal Access sign-out and the WebCAF session has ended.
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, self.PROVIDER_SIGN_OUT)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+        # Internal Access returns to the start page address, which shows the automatic page.
+        response = self.client.get(reverse("index"))
+        self.assertRedirects(response, reverse("session-expired"), fetch_redirect_response=False)
+        self.assertEqual(response.content, b"")
+        response = self.client.get(response.url)
+        self.assertTemplateUsed(response, "session-timeout.html")
+        self.assertContains(response, "You have been signed out")
+        self.assertContains(response, BUTTON.format(url=reverse(settings.LOGIN_URL)), html=True)
+
+    def test_automatic_sign_out_page_is_shown_once_then_the_start_page_returns(self):
+        self.expire_session()
+        self.client.get(reverse("index"))
+
+        response = self.client.get(reverse("index"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "index.html")
+
+    def test_automatic_sign_out_marker_is_ignored_after_five_minutes(self):
+        self.expire_session()
+        session = self.client.session
+        session["timed_out_at"] = time.time() - 301
+        session.save()
+
+        response = self.client.get(reverse("index"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "index.html")
+
+    def test_automatic_sign_out_does_not_send_staff_to_the_provider(self):
+        staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
+        self.client.force_login(staff)
+        self.client.get(reverse("admin:index"))
+
+        time.sleep(0.3)
+        response = self.client.get(reverse("admin:index"), follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, BUTTON.format(url=reverse("admin:index")), html=True)
 
 
 @override_settings(SSO_MODE="dex", OIDC_OP_LOGOUT_ENDPOINT="")

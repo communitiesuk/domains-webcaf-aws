@@ -1,8 +1,12 @@
+import time
+
 from django.conf import settings
 from django.contrib import auth
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
+
+from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY, provider_logout_url
 
 
 def sign_in_url():
@@ -26,13 +30,21 @@ def session_expired(request):
     """
     Logs out the user if they are authenticated,
     then displays the automatic sign-out page.
+
+    The provider session is ended too, so that Sign in again is a fresh sign-in.
+    The provider returns the browser to the start page, which sends it back here.
     """
     # Check if the user is authenticated
     is_staff = False
     if request.user.is_authenticated:
         is_staff = request.user.is_staff
+        logout_url = None if is_staff else provider_logout_url(request)
         auth.logout(request)
         request.session.flush()
+        if logout_url:
+            # An empty session that only remembers the automatic sign-out.
+            request.session[TIMED_OUT_SESSION_KEY] = time.time()
+            return redirect(logout_url)
 
     # Staff still return through Django Admin; its sessions are handled separately (CS-566).
     url = reverse("admin:index") if is_staff else sign_in_url()

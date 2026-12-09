@@ -21,6 +21,8 @@ from webcaf.webcaf.utils.session import SessionUtil
 # Set at sign-out when the browser leaves for the provider. The provider returns to the
 # start page address, so the start page uses it to show the sign-out confirmation instead.
 SIGNED_OUT_SESSION_KEY = "signed_out_at"
+# The same, for an automatic sign-out: the start page shows the automatic sign-out page.
+TIMED_OUT_SESSION_KEY = "timed_out_at"
 SIGNED_OUT_RETURN_SECONDS = 5 * 60
 
 
@@ -33,14 +35,11 @@ class Index(TemplateView):
     template_name = "index.html"
 
     def get(self, request, *args, **kwargs):
-        signed_out_at = request.session.pop(SIGNED_OUT_SESSION_KEY, None)
-        if (
-            signed_out_at
-            and not request.user.is_authenticated
-            and time.time() - signed_out_at < SIGNED_OUT_RETURN_SECONDS
-        ):
-            # Redirect before anything is rendered, so the start page is never seen.
-            return redirect("signed-out")
+        # Redirect before anything is rendered, so the start page is never seen.
+        for session_key, page in ((TIMED_OUT_SESSION_KEY, "session-expired"), (SIGNED_OUT_SESSION_KEY, "signed-out")):
+            left_at = request.session.pop(session_key, None)
+            if left_at and not request.user.is_authenticated and time.time() - left_at < SIGNED_OUT_RETURN_SECONDS:
+                return redirect(page)
         return super().get(request, *args, **kwargs)
 
 

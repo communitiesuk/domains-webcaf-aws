@@ -140,8 +140,12 @@ which also return to `/`. When no provider logout URL is available, `/logout/`
 redirects straight to `/signed-out/`. This relies on IA returning to `/` in the same
 browser; it is not yet confirmed against the deployed IA service.
 
-After the inactivity timeout WebCAF ends its own session and shows “You have been
-signed out” at `/session-expired/`. It does not end the IA session.
+After the inactivity timeout WebCAF ends its own session and the IA session, so that
+the next sign-in is a fresh one. `/session-expired/` redirects to the same IA sign-out
+URL as `/logout/` and leaves its own short-lived marker; when the browser comes back to
+`/`, WebCAF redirects to `/session-expired/`, which shows “You have been signed out”.
+Staff accounts are not sent to IA: they return through Django Admin. Whether the IA
+sign-out URL ends the IA session is not yet confirmed against the deployed IA service.
 
 Automated tests verify the generated request. Confirm the deployed IA service's
 logout behaviour and registered `app_url` during local and sandbox verification.
