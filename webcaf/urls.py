@@ -78,6 +78,7 @@ from webcaf.webcaf.views.assessor.review_assessment import (
 from webcaf.webcaf.views.cookies import CookieSettingsView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
+from webcaf.webcaf.views.privacy import PrivacyNoticeView
 from webcaf.webcaf.views.sections import (
     DownloadSubmittedAssessmentPdf,
     SectionConfirmationView,
@@ -206,7 +207,7 @@ urlpatterns = [
     # Public pages
     path("public/data-usage-policy/", TemplateView.as_view(template_name="data-policy.html"), name="data-usage-policy"),
     path("public/cookies/", CookieSettingsView.as_view(), name="cookies"),
-    path("public/privacy/", TemplateView.as_view(template_name="privacy.html"), name="privacy"),
+    path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
     path("public/help/", TemplateView.as_view(template_name="help.html"), name="help"),
     path("public/accessibility/", TemplateView.as_view(template_name="accessibility.html"), name="accessibility"),
     path(

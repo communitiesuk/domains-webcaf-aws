@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.template.loader import render_to_string
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils.html import escape
 
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.webcaf.models import Assessment, UserProfile
@@ -456,6 +457,31 @@ class FooterTest(BaseViewTest):
         for url_name in ["help", "cookies", "accessibility", "privacy"]:
             with self.subTest(page=url_name):
                 self.assertEqual(self.client.get(reverse(url_name)).status_code, 200)
+
+    def test_privacy_footer_link_and_back_work_signed_in_and_signed_out(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        privacy_url = reverse("privacy")
+        origins = [
+            (self.client, reverse("help")),
+            (client, f"{reverse('view-draft-assessments')}?page=1&source=dashboard"),
+        ]
+        with self.settings(FOOTER_PRIVACY_NOTICE_ENABLED=True):
+            for browser, origin in origins:
+                with self.subTest(origin=origin):
+                    previous = browser.get(origin, secure=True)
+                    self.assertEqual(previous.status_code, 200)
+                    self.assertInHTML(
+                        f'<a class="govuk-footer__link" href="{privacy_url}">Privacy notice</a>',
+                        self.footer_of(previous),
+                    )
+                    response = browser.get(
+                        privacy_url,
+                        secure=True,
+                        headers={"referer": previous.wsgi_request.build_absolute_uri()},
+                    )
+                    self.assertContains(
+                        response, f'<a class="govuk-back-link" href="{escape(origin)}">Back</a>', html=True
+                    )
 
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[1] / "webcaf" / "webcaf" / "templates"
