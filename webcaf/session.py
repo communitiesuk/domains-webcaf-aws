@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 def session_has_timed_out(request):
     """True when the session has been idle for longer than USER_IDLE_TIMEOUT."""
     last_activity = request.session.get("last_activity")
-    return bool(last_activity) and (time.time() - last_activity) > settings.USER_IDLE_TIMEOUT
+    if not last_activity:
+        return False
+    return (time.time() - last_activity) > settings.USER_IDLE_TIMEOUT
 
 
 class CafSessionTimeoutMiddleware:
