@@ -1,5 +1,6 @@
 import re
 import time
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -9,6 +10,7 @@ from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.webcaf.models import Assessment, System, UserProfile
+from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY
 
 BUTTON = (
     '<a href="{url}" role="button" draggable="false" class="govuk-button" data-module="govuk-button">Sign in again</a>'
@@ -51,11 +53,13 @@ class SignedOutPageTest(SignOutPagesTestCase):
         self.assertContains(response, BUTTON.format(url=reverse(settings.LOGIN_URL)), html=True)
         self.assertNotIn(f'href="{reverse("index")}"', self.main_content(response))
 
-    @override_settings(LOGIN_URL="one_login:login")
     def test_sign_in_again_follows_the_configured_provider(self):
-        response = self.client.get(reverse("signed-out"))
+        # A route that is no provider's default, so a hard-coded sign-in link fails here.
+        self.assertNotEqual(settings.LOGIN_URL, "help")
+        with override_settings(LOGIN_URL="help"):
+            response = self.client.get(reverse("signed-out"))
 
-        self.assertContains(response, BUTTON.format(url=reverse("one_login:login")), html=True)
+        self.assertContains(response, BUTTON.format(url=reverse("help")), html=True)
 
     def test_signed_in_person_is_sent_to_their_dashboard(self):
         self.sign_in()
@@ -293,17 +297,73 @@ class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, BUTTON.format(url=reverse("admin:index")), html=True)
 
-    def test_sign_in_again_after_automatic_sign_out_lands_on_the_dashboard(self):
+    def test_sign_in_again_after_automatic_sign_out_starts_sign_in_not_the_start_page(self):
         self.expire_session()
-        self.client.get(reverse("index"))
+        page = self.client.get(reverse("index"), follow=True)
+        self.assertContains(page, BUTTON.format(url=reverse(settings.LOGIN_URL)), html=True)
 
+        response = self.client.get(reverse(settings.LOGIN_URL))
+
+        # The link leaves for sign-in without rendering the start page on the way.
+        self.assertEqual(response.status_code, 302)
+        self.assertNotEqual(urlsplit(response.url).path, reverse("index"))
         # A completed sign-in is sent to LOGIN_REDIRECT_URL, which is the dashboard.
         self.assertEqual(settings.LOGIN_REDIRECT_URL, reverse("my-account"))
-        self.sign_in()
-        response = self.client.get(settings.LOGIN_REDIRECT_URL)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.request["PATH_INFO"], reverse("my-account"))
+    @override_settings(USER_IDLE_TIMEOUT=3600)
+    def test_active_session_opening_the_page_is_not_signed_out(self):
+        self.sign_in()
+        self.assertEqual(self.client.get(reverse("my-account")).status_code, 200)
+
+        for method in (self.client.get, self.client.post):
+            with self.subTest(method=method.__name__):
+                response = method(reverse("session-expired"))
+
+                self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
+                self.assertIn("_auth_user_id", self.client.session)
+                self.assertNotIn(TIMED_OUT_SESSION_KEY, self.client.session)
+
+    @override_settings(USER_IDLE_TIMEOUT=3600)
+    def test_active_staff_session_opening_the_page_is_not_signed_out(self):
+        staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
+        self.client.force_login(staff)
+        self.client.get(reverse("admin:index"))
+
+        response = self.client.get(reverse("session-expired"))
+
+        self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
+        self.assertIn("_auth_user_id", self.client.session)
+
+
+@override_settings(SSO_MODE="one-login", USER_IDLE_TIMEOUT=0.2)
+class ProviderFailureStillEndsTheSessionTest(SignOutPagesTestCase):
+    """The WebCAF session ends even when the provider sign-out address cannot be built."""
+
+    def test_automatic_sign_out_ends_the_session_when_the_provider_fails(self):
+        self.sign_in()
+        self.client.get(reverse("my-account"))
+        old_key = self.client.session.session_key
+        time.sleep(0.3)
+
+        for error in (TypeError, RuntimeError, KeyError):
+            with self.subTest(error=error.__name__):
+                with patch("webcaf.webcaf.views.general.get_one_login_logout_url", side_effect=error):
+                    response = self.client.get(reverse("session-expired"))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "You have been signed out")
+                self.assertNotIn("_auth_user_id", self.client.session)
+                self.assertFalse(self.client.session.exists(old_key))
+
+    def test_manual_sign_out_ends_the_session_when_the_provider_fails(self):
+        self.sign_in()
+        self.client.get(reverse("my-account"))
+
+        with patch("webcaf.webcaf.views.general.get_one_login_logout_url", side_effect=TypeError):
+            response = self.client.post(reverse("logout"))
+
+        self.assertRedirects(response, reverse("signed-out"), fetch_redirect_response=False)
+        self.assertNotIn("_auth_user_id", self.client.session)
 
 
 @override_settings(SSO_MODE="dex", OIDC_OP_LOGOUT_ENDPOINT="")

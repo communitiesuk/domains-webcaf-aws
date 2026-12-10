@@ -13,7 +13,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.views.generic import FormView, TemplateView
 from govuk_onelogin_django.utils import get_one_login_logout_url
-from requests import RequestException
 
 from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
 from webcaf.webcaf.utils.session import SessionUtil
@@ -146,7 +145,8 @@ def provider_logout_url(request):
         try:
             post_logout_redirect_uri = request.build_absolute_uri(reverse("index"))
             logout_url = get_one_login_logout_url(request, post_logout_redirect_uri)
-        except (KeyError, RequestException, ValueError):
+        except Exception:
+            # Whatever goes wrong at the provider, the WebCAF session must still end.
             logout_view_logger.exception("Unable to create the GOV.UK One Login logout URL")
     elif settings.SSO_MODE == "internal-access":
         # IA selects the return URL from the registered client's app_url.

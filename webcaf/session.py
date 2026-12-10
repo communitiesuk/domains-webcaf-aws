@@ -26,6 +26,12 @@ from django.urls import reverse
 logger = logging.getLogger(__name__)
 
 
+def session_has_timed_out(request):
+    """True when the session has been idle for longer than USER_IDLE_TIMEOUT."""
+    last_activity = request.session.get("last_activity")
+    return bool(last_activity) and (time.time() - last_activity) > settings.USER_IDLE_TIMEOUT
+
+
 class CafSessionTimeoutMiddleware:
     """
     Implements session timeout logic based on user inactivity.
@@ -60,10 +66,7 @@ class CafSessionTimeoutMiddleware:
 
             # Avoid processing timeout logic on the expiry/logout pages
             if request.path not in [session_expired_url]:
-                last_activity = request.session.get("last_activity")
-                timeout_seconds = settings.USER_IDLE_TIMEOUT
-
-                if last_activity and (time.time() - last_activity) > timeout_seconds:
+                if session_has_timed_out(request):
                     # The session expiration page ends the session and tells the person.
                     logger.info("User %s timed out. Redirecting to session-expired.", request.user.pk)
                     return redirect("session-expired")
