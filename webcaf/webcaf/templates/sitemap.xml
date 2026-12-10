@@ -16,11 +16,6 @@
         <priority>1.0</priority>
     </url>
     <url>
-        <loc>https://webcaf.service.security.gov.uk/public/data-usage-policy/</loc>
-        <changefreq>yearly</changefreq>
-        <priority>0.6</priority>
-    </url>
-    <url>
         <loc>https://webcaf.service.security.gov.uk/public/cookies/</loc>
         <changefreq>yearly</changefreq>
         <priority>0.6</priority>
