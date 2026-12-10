@@ -15,7 +15,6 @@ class Migration(migrations.Migration):
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
                 ("text", models.CharField(max_length=255)),
                 ("email", models.EmailField(blank=True, max_length=254)),
-                ("source_path", models.CharField(blank=True, max_length=255)),
                 ("created_at", models.DateTimeField(auto_now_add=True, db_index=True)),
                 ("notified_at", models.DateTimeField(blank=True, editable=False, null=True)),
             ],

@@ -345,7 +345,6 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         response = self.send_from("http://testserver/view-systems/?page=2")
 
         self.assertContains(response, self.back_link("/view-systems/?page=2"), html=True)
-        self.assertEqual(Feedback.objects.get().source_path, "/view-systems/")
 
     def test_back_goes_to_the_start_page_when_signed_out(self):
         for referrer in [None, "http://testserver/public/help/", "http://testserver/view-systems/"]:
@@ -360,7 +359,6 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         response = self.send_from(None)
 
         self.assertContains(response, self.back_link("/my-account/"), html=True)
-        self.assertEqual(Feedback.objects.get().source_path, "")
 
     def test_back_never_leaves_the_site_or_goes_to_a_page_that_does_not_exist(self):
         self.sign_in()

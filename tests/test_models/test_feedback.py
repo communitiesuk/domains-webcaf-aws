@@ -12,16 +12,14 @@ class FeedbackModelTest(TestCase):
         feedback.refresh_from_db()
         self.assertEqual(feedback.text, "The save button is hard to find.")
         self.assertEqual(feedback.email, "")
-        self.assertEqual(feedback.source_path, "")
         self.assertIsNotNone(feedback.created_at)
         self.assertIsNone(feedback.notified_at)
 
-    def test_stores_optional_email_and_source_path(self):
-        feedback = Feedback.objects.create(text="Useful.", email="person@example.gov.uk", source_path="/my-account/")
+    def test_stores_optional_email(self):
+        feedback = Feedback.objects.create(text="Useful.", email="person@example.gov.uk")
 
         feedback.refresh_from_db()
         self.assertEqual(feedback.email, "person@example.gov.uk")
-        self.assertEqual(feedback.source_path, "/my-account/")
 
     def test_accepts_exactly_255_characters(self):
         feedback = Feedback(text="a" * Feedback.MAX_LENGTH)

@@ -64,7 +64,6 @@ def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
         "feedback": feedback.text,
         "reply_email": feedback.email or "Not given",
         "submitter": "Signed in" if request.user.is_authenticated else "Not signed in",
-        "page": feedback.source_path or "Not known",
         "submitted_at": feedback.created_at.astimezone(ZoneInfo("Europe/London")).strftime("%d %B %Y at %H:%M"),
     }
     try:
@@ -115,7 +114,6 @@ class FeedbackView(FormView):
                 feedback = Feedback.objects.create(
                     text=form.cleaned_data["feedback"],
                     email=form.cleaned_data["email"],
-                    source_path=self.request.session.get(RETURN_SESSION_KEY, "").partition("?")[0][:255],
                 )
         except DatabaseError as error:
             # Handled here, not raised: an unhandled error would carry the form to Sentry.

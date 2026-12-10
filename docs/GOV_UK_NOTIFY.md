@@ -34,7 +34,7 @@ The existing service journeys use these optional template settings:
 - `NOTIFY_TIP_REJECTED_TEMPLATE_ID`
 - `NOTIFY_TIP_SUBMITTED_TEMPLATE_ID`
 - `NOTIFY_FEEDBACK_TEMPLATE_ID`: the email sent to the support mailbox when someone sends feedback. Feedback is
-  saved whether or not this is set. The template receives `feedback`, `reply_email`, `submitter`, `page` and
+  saved whether or not this is set. The template receives `feedback`, `reply_email`, `submitter` and
   `submitted_at`.
 - `FEEDBACK_NOTIFY_EMAIL`: the support mailbox that receives feedback. The default is `caf@localdigital.gov.uk`.
 

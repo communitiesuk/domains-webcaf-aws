@@ -2156,8 +2156,6 @@ class Feedback(models.Model):
     text = models.CharField(max_length=MAX_LENGTH)
     # Optional contact address typed by the person; not tied to a user account.
     email = models.EmailField(blank=True)
-    # WebCAF path the person opened the form from; empty when unknown.
-    source_path = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     # Set once the support mailbox email is accepted by Notify; null means not sent.
     notified_at = models.DateTimeField(null=True, blank=True, editable=False)
