@@ -131,6 +131,9 @@ jobs:
             INTERNAL_ACCESS_USERINFO_ENDPOINT=${{ vars.INTERNAL_ACCESS_USERINFO_ENDPOINT }}
             INTERNAL_ACCESS_JWKS_ENDPOINT=${{ vars.INTERNAL_ACCESS_JWKS_ENDPOINT }}
             INTERNAL_ACCESS_LOGOUT_ENDPOINT=${{ vars.INTERNAL_ACCESS_LOGOUT_ENDPOINT }}
+            DOMAIN_NAME=${{ vars.DOMAIN_NAME }}
+            ALLOWED_HOSTS=${{ vars.ALLOWED_HOSTS }}
+
 
       - name: Deploy Amazon ECS task definition
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
