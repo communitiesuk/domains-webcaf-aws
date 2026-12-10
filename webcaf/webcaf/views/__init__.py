@@ -10,7 +10,7 @@ from .assesment import (
     EditAssessmentView,
     ExportAssessmentTemplateView,
 )
-from .general import AuthenticationErrorView, Index, logout_view  # noqa
+from .general import AuthenticationErrorView, GetHelpView, Index, logout_view  # noqa
 from .organisation import (
     ChangeActiveProfileView,
     MyOrganisationView,
@@ -31,6 +31,7 @@ __all__ = [
     # General views
     "logout_view",
     "AuthenticationErrorView",
+    "GetHelpView",
     # Account views
     "Index",
     "AccountView",
