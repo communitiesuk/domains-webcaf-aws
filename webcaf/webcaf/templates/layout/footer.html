@@ -3,17 +3,19 @@
 <footer class="govuk-footer">
     <div class="govuk-width-container">
         {% include "layout/govuk_crown.html" %}
+        {# The links sit under the crown, above the licence row, so the crest's height cannot push them down. #}
+        <h2 class="govuk-visually-hidden">Support links</h2>
+        <ul class="govuk-footer__inline-list">
+            {% footer_links as links %}
+            {% for link in links %}
+                <li class="govuk-footer__inline-list-item">
+                    <a class="govuk-footer__link" href="{{ link.url }}">{{ link.label }}</a>
+                </li>
+            {% endfor %}
+        </ul>
+        <hr class="govuk-footer__section-break">
         <div class="govuk-footer__meta">
             <div class="govuk-footer__meta-item govuk-footer__meta-item--grow">
-                <h2 class="govuk-visually-hidden">Support links</h2>
-                <ul class="govuk-footer__inline-list">
-                    {% footer_links as links %}
-                    {% for link in links %}
-                        <li class="govuk-footer__inline-list-item">
-                            <a class="govuk-footer__link" href="{{ link.url }}">{{ link.label }}</a>
-                        </li>
-                    {% endfor %}
-                </ul>
                 <svg aria-hidden="true" focusable="false" class="govuk-footer__licence-logo"
                      xmlns="http://www.w3.org/2000/svg" viewBox="0 0 483.2 195.7" height="17" width="41">
                     <path fill="currentColor"
