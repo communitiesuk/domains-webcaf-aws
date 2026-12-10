@@ -1,7 +1,7 @@
 import logging
 from functools import wraps
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib.auth import logout as django_logout
@@ -58,7 +58,8 @@ class GetHelpView(TemplateView):
         )
         # A referrer without a host ("/page", "page") is not what a browser sends.
         if on_this_site and referrer.startswith(("http://", "https://")):
-            if referrer != self.request.build_absolute_uri():
+            # Any address of this page counts, whatever its query string.
+            if urlsplit(referrer).path != self.request.path:
                 return referrer
         return reverse("my-account" if self.request.user.is_authenticated else "index")
 

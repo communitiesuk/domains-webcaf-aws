@@ -117,6 +117,19 @@ class GetHelpPageTest(BaseViewTest):
 
         self.assertEqual(self.back_link(response), reverse("index"))
 
+    def test_back_link_never_points_at_the_help_page_with_a_different_query_string(self):
+        help_url = f"http://testserver{reverse('help')}"
+        cases = [
+            (reverse("help"), f"{help_url}?source=footer"),
+            (f"{reverse('help')}?source=footer", help_url),
+            (f"{reverse('help')}?a=1", f"{help_url}?b=2"),
+        ]
+        for current, referrer in cases:
+            with self.subTest(current=current, referrer=referrer):
+                response = self.client.get(current, headers={"referer": referrer})
+
+                self.assertEqual(self.back_link(response), reverse("index"))
+
     # AC3
     def test_guidance_and_webinar_links_open_in_a_new_tab(self):
         response = self.client.get(reverse("help"))
