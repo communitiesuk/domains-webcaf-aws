@@ -74,7 +74,7 @@ FOOTER_LINKS: tuple[tuple[str, str, str | None], ...] = (
     ("Get help", "help", None),
     ("Cookies", "cookies", None),
     ("Accessibility statement", "accessibility", "FOOTER_ACCESSIBILITY_STATEMENT_ENABLED"),
-    ("Privacy notice", "privacy", None),
+    ("Privacy notice", "privacy", "FOOTER_PRIVACY_NOTICE_ENABLED"),
 )
 
 
