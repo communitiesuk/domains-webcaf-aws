@@ -80,6 +80,7 @@ AUTHENTICATION_BACKENDS = (
 )
 
 MIDDLEWARE = [
+    "webcaf.middleware.alb_health_check",
     "webcaf.middleware.disable_dns_prefetch",
     "csp.middleware.CSPMiddleware",
     "django.middleware.security.SecurityMiddleware",
