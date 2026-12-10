@@ -5,12 +5,23 @@ import logging
 from abc import abstractmethod
 from datetime import timedelta
 
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.utils.deprecation import MiddlewareMixin
 
 from webcaf.webcaf.utils.session import SessionUtil
 
 log_context: contextvars.ContextVar = contextvars.ContextVar("log_context", default={})
+
+
+def alb_health_check(get_response):
+    def middleware(request):
+        # ALB probes use the task's private IP as Host instead of an allowed hostname.
+        if request.method == "GET" and request.path == "/healthz":
+            return HttpResponse("OK", content_type="text/plain", headers={"Cache-Control": "no-store"})
+        return get_response(request)
+
+    return middleware
 
 
 def disable_dns_prefetch(get_response):
