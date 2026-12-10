@@ -175,7 +175,8 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
             self.paragraphs(response),
             [
                 "To protect your council's information, we sign you out after a period of inactivity.",
-                "Anything you saved has been kept. Anything you were part-way through typing has not.",
+                "Anything you saved has been kept. Answers you had started but not saved have also been kept, "
+                "so you can carry on when you sign in again.",
             ],
         )
         self.assertContains(response, BUTTON.format(url=reverse(settings.LOGIN_URL)), html=True)
