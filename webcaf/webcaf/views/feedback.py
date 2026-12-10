@@ -1,8 +1,12 @@
+import io
 import logging
+from functools import lru_cache
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.core.handlers.base import BaseHandler
+from django.core.handlers.wsgi import WSGIRequest
 from django.db import DatabaseError, transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
@@ -50,6 +54,39 @@ def referring_page(request: HttpRequest) -> str | None:
     except Resolver404:
         return None
     return f"{parts.path}?{parts.query}" if parts.query else parts.path
+
+
+@lru_cache(maxsize=1)
+def _page_handler() -> BaseHandler:
+    handler = BaseHandler()
+    handler.load_middleware()
+    return handler
+
+
+def page_is_open(request: HttpRequest, page: str) -> bool:
+    """
+    Whether the person can open this WebCAF page now.
+
+    The page is requested inside the server with the person's own cookies, so the
+    sign-in, two-factor and permission checks that would meet them are the ones
+    that answer. Anything but the page itself (not found, forbidden, a redirect,
+    an error) counts as not open.
+    """
+    parts = urlsplit(page)
+    environ = {
+        **request.META,
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": parts.path,
+        "QUERY_STRING": parts.query,
+        "CONTENT_LENGTH": "0",
+        "CONTENT_TYPE": "",
+        "wsgi.input": io.BytesIO(),
+    }
+    try:
+        return _page_handler().get_response(WSGIRequest(environ)).status_code == 200
+    except Exception as error:
+        logger.warning("Feedback return page could not be checked (%s)", type(error).__name__)
+        return False
 
 
 def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
@@ -143,7 +180,14 @@ class FeedbackSentView(TemplateView):
         return context
 
     def back_url(self) -> str:
-        """The page the form was opened from when signed in; the start page when signed out."""
+        """
+        The page the form was opened from when signed in; the start page when signed out.
+
+        A page that has gone, or that the person may no longer open, gives the dashboard.
+        """
         if not self.request.user.is_authenticated:
             return reverse("index")
-        return self.request.session.get(RETURN_SESSION_KEY) or reverse("my-account")
+        page = self.request.session.get(RETURN_SESSION_KEY)
+        if page and page_is_open(self.request, page):
+            return page
+        return reverse("my-account")

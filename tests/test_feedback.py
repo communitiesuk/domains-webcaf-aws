@@ -20,6 +20,7 @@ FORM_URL = "/public/feedback/"
 SENT_URL = "/public/feedback/sent/"
 SEND = "webcaf.webcaf.views.feedback.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
+PAGE_HANDLER = "webcaf.webcaf.views.feedback._page_handler"
 TEXT = "The save button is hard to find."
 EMAIL = "person@example.gov.uk"
 notify_on = override_settings(
@@ -342,9 +343,54 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
     def test_back_returns_a_signed_in_person_to_the_page_they_came_from(self):
         self.sign_in()
 
-        response = self.send_from("http://testserver/view-systems/?page=2")
+        response = self.send_from("http://testserver/public/help/?page=2")
 
-        self.assertContains(response, self.back_link("/view-systems/?page=2"), html=True)
+        self.assertContains(response, self.back_link("/public/help/?page=2"), html=True)
+
+    def test_back_goes_to_the_dashboard_when_the_person_may_not_open_the_page(self):
+        # A person with no role is refused the systems page.
+        self.sign_in()
+
+        with self.assertLogs("django.request", level="WARNING"):
+            response = self.send_from("http://testserver/view-systems/")
+
+        self.assertContains(response, self.back_link("/my-account/"), html=True)
+
+    def test_back_goes_to_the_dashboard_when_the_page_has_gone(self):
+        self.sign_in()
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/"})
+        sent_url = self.post().url
+
+        for status in [404, 302, 500]:
+            with self.subTest(status=status), patch(PAGE_HANDLER) as handler:
+                handler.return_value.get_response.return_value.status_code = status
+                response = self.client.get(sent_url)
+
+                self.assertContains(response, self.back_link("/my-account/"), html=True)
+
+    def test_back_goes_to_the_dashboard_when_the_page_cannot_be_checked(self):
+        self.sign_in()
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/"})
+        sent_url = self.post().url
+
+        with patch(PAGE_HANDLER, side_effect=RuntimeError(TEXT)), self.assertLogs(LOGGER, level="WARNING") as logs:
+            response = self.client.get(sent_url)
+
+        self.assertContains(response, self.back_link("/my-account/"), html=True)
+        self.assertEqual(logs.output, [f"WARNING:{LOGGER}:Feedback return page could not be checked (RuntimeError)"])
+
+    def test_back_checks_the_page_as_the_person_without_posting_anything(self):
+        self.sign_in()
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/?page=2"})
+        sent_url = self.post().url
+
+        with patch(PAGE_HANDLER) as handler:
+            handler.return_value.get_response.return_value.status_code = 200
+            self.client.get(sent_url)
+
+        request = handler.return_value.get_response.call_args.args[0]
+        self.assertEqual((request.method, request.path, request.GET["page"]), ("GET", "/public/help/", "2"))
+        self.assertEqual(request.COOKIES, {name: cookie.value for name, cookie in self.client.cookies.items()})
 
     def test_back_goes_to_the_start_page_when_signed_out(self):
         for referrer in [None, "http://testserver/public/help/", "http://testserver/view-systems/"]:
@@ -378,13 +424,13 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
 
     def test_back_keeps_the_first_page_when_the_form_is_reloaded_or_fails_validation(self):
         self.sign_in()
-        self.client.get(FORM_URL, headers={"referer": "http://testserver/view-systems/"})
+        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/"})
         self.post(feedback="")
         self.client.get(FORM_URL, headers={"referer": "http://testserver/public/feedback/"})
 
         response = self.client.get(self.post().url)
 
-        self.assertContains(response, self.back_link("/view-systems/"), html=True)
+        self.assertContains(response, self.back_link("/public/help/"), html=True)
 
     def test_back_forgets_an_earlier_page_when_the_form_is_opened_directly(self):
         self.sign_in()
