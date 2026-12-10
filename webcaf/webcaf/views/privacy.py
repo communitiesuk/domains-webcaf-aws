@@ -14,7 +14,7 @@ class PrivacyNoticeView(TemplateView):
         return context
 
     def get_back_url(self):
-        fallback = reverse("index")
+        fallback = reverse("my-account" if self.request.user.is_authenticated else "index")
         referrer = self.request.headers.get("Referer", "").strip()
         if not url_has_allowed_host_and_scheme(referrer, allowed_hosts={self.request.get_host()}):
             return fallback
@@ -24,7 +24,9 @@ class PrivacyNoticeView(TemplateView):
             return fallback
 
         path = previous_page.path or "/"
-        if unquote(path).rstrip("/") == self.request.path.rstrip("/"):
+        # The old policy URL redirects here, so it is also a self-reference.
+        notice_paths = {self.request.path.rstrip("/"), reverse("data-usage-policy").rstrip("/")}
+        if unquote(path).rstrip("/") in notice_paths:
             return fallback
 
         back_url = urlunsplit(("", "", path, previous_page.query, ""))

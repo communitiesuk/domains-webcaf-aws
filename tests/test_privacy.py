@@ -1,10 +1,11 @@
 import re
 
-from django.test import TestCase
 from django.urls import reverse
 
+from tests.test_views.base_view_test import BaseViewTest
 
-class PrivacyNoticeTest(TestCase):
+
+class PrivacyNoticeTest(BaseViewTest):
     def test_public_notice_has_the_page_title_and_ordered_sections(self):
         response = self.client.get(reverse("privacy"))
 
@@ -33,23 +34,47 @@ class PrivacyNoticeTest(TestCase):
         self.assertLess(html.index("govuk-phase-banner"), html.index(back_link))
         self.assertLess(html.index(back_link), html.index("<main "))
 
-    def test_back_falls_back_to_start_for_unusable_referrers(self):
+    def test_back_falls_back_to_start_or_dashboard_for_unusable_referrers(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
         privacy_url = reverse("privacy")
         help_url = reverse("help")
         referrers = [
+            None,
             f"https://external.example{help_url}",
             f"http://testserver{help_url}",
             f"https://testserver:8080{help_url}",
             f"https://testserver{privacy_url}?source=footer",
             "https://testserver/public/%70rivacy/",
+            f"https://testserver{reverse('data-usage-policy')}?source=bookmark",
             "https://[malformed/path",
             "https://testserver//external.example/path",
             r"https://testserver/\external.example/path",
         ]
-        for referrer in referrers:
-            with self.subTest(referrer=referrer):
-                response = self.client.get(privacy_url, secure=True, headers={"referer": referrer})
+        for browser, fallback in [(self.client, "index"), (client, "my-account")]:
+            for referrer in referrers:
+                with self.subTest(fallback=fallback, referrer=referrer):
+                    headers = {"referer": referrer} if referrer is not None else {}
+                    response = browser.get(privacy_url, secure=True, headers=headers)
 
+                    self.assertContains(
+                        response, f'<a class="govuk-back-link" href="{reverse(fallback)}">Back</a>', html=True
+                    )
+
+    def test_old_policy_address_redirects_to_the_notice(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        for browser, fallback in [(self.client, "index"), (client, "my-account")]:
+            with self.subTest(fallback=fallback):
+                response = browser.get("/public/data-usage-policy/", follow=True)
+
+                self.assertEqual(response.redirect_chain, [(reverse("privacy"), 302)])
+                self.assertContains(response, '<h1 class="govuk-heading-xl">Privacy notice</h1>', html=True)
                 self.assertContains(
-                    response, f'<a class="govuk-back-link" href="{reverse("index")}">Back</a>', html=True
+                    response, f'<a class="govuk-back-link" href="{reverse(fallback)}">Back</a>', html=True
                 )
+
+    def test_old_policy_address_is_not_listed_on_help_or_in_the_sitemap(self):
+        for url in [reverse("help"), "/sitemap.xml"]:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+
+                self.assertNotContains(response, reverse("data-usage-policy"))
