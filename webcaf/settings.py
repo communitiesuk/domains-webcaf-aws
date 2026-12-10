@@ -556,13 +556,14 @@ FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", defaul
 
 # Get help page links. The guidance and webinar addresses are still to be
 # confirmed, and the feedback form is not built yet, so each one can be
-# changed per environment without a code change.
-GET_HELP_GUIDANCE_URL = env.str(
-    "GET_HELP_GUIDANCE_URL",
-    default="https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/",
+# changed per environment without a code change. A variable that is set but
+# empty counts as not set: an empty address would open the Get help page again.
+GET_HELP_GUIDANCE_URL = (
+    env.str("GET_HELP_GUIDANCE_URL", default="")
+    or "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/"
 )
-GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="https://www.localdigital.gov.uk/")
-GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="#")
+GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="") or "https://www.localdigital.gov.uk/"
+GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="") or "#"
 
 # The CAF framework a new assessment starts on. WebCAF supports both
 # CAF 3.2 and CAF 4.0; this is the default, not the version of WebCAF.

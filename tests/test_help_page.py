@@ -2,6 +2,7 @@ import re
 
 from django.test import override_settings
 from django.urls import reverse
+from django.utils.html import escape
 
 from tests.test_views.base_view_test import BaseViewTest
 
@@ -72,6 +73,14 @@ class GetHelpPageTest(BaseViewTest):
                 response = self.client.get(reverse("help"), headers={"referer": f"http://testserver{previous}"})
 
                 self.assertEqual(self.back_link(response), f"http://testserver{previous}".replace("&", "&amp;"))
+
+    def test_back_link_escapes_the_previous_page_address(self):
+        previous = 'http://testserver/my-account/?a=1&b="><script>alert(1)</script>'
+
+        response = self.client.get(reverse("help"), headers={"referer": previous})
+
+        self.assertEqual(self.back_link(response), escape(previous))
+        self.assertNotIn("<script>alert(1)</script>", response.content.decode())
 
     def test_back_link_follows_the_page_a_signed_in_person_came_from(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
@@ -194,3 +203,23 @@ class GetHelpPageTest(BaseViewTest):
         self.assertEqual(attributes["href"], FEEDBACK_URL)
         self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary")
         self.assertNotIn("target", attributes)
+
+
+@override_settings(ENABLED_2FA=False)
+class GetHelpPageDefaultLinksTest(BaseViewTest):
+    """The addresses the page uses when no GET_HELP_* variable is set."""
+
+    def href(self, text):
+        main = re.search(r"<main\b[^>]*>(.*?)</main>", self.client.get(reverse("help")).content.decode(), re.S).group(1)
+        hrefs = re.findall(rf'<a\b[^>]*\bhref="([^"]*)"[^>]*>{re.escape(text)}</a>', main)
+        self.assertEqual(len(hrefs), 1, f"expected exactly one link reading {text!r}")
+        return hrefs[0]
+
+    def test_guidance_link_goes_to_the_caf_guidance_on_security_gov_uk(self):
+        self.assertEqual(
+            self.href("Read the CAF for local government guidance (opens in new tab)"),
+            "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/",
+        )
+
+    def test_give_feedback_button_stays_on_the_page_until_the_feedback_form_exists(self):
+        self.assertEqual(self.href("Give feedback"), "#")
