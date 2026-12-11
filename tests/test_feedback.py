@@ -3,11 +3,13 @@
 import copy
 import logging
 import re
+import time
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import DatabaseError
+from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -20,7 +22,8 @@ FORM_URL = "/public/feedback/"
 SENT_URL = "/public/feedback/sent/"
 SEND = "webcaf.webcaf.views.feedback.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
-PAGE_HANDLER = "webcaf.webcaf.views.feedback._page_handler"
+BACK_URL = "/public/feedback/back/"
+SYSTEMS_PAGE = "webcaf.webcaf.views.system.ViewSystemsView.get_context_data"
 TEXT = "The save button is hard to find."
 EMAIL = "person@example.gov.uk"
 notify_on = override_settings(
@@ -339,57 +342,93 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.client.get(FORM_URL, headers=headers)
         return self.client.get(self.post().url)
 
+    def send_and_go_back(self, referrer: str):
+        """Send feedback from a page and press Back to the service."""
+        self.assertContains(self.send_from(referrer), self.back_link(BACK_URL), html=True)
+        return self.client.get(BACK_URL)
+
     def test_back_returns_a_signed_in_person_to_the_page_they_came_from(self):
         self.sign_in()
 
-        response = self.send_from("http://testserver/public/help/?page=2")
+        response = self.send_and_go_back("http://testserver/public/help/?page=2")
 
-        self.assertContains(response, self.back_link("/public/help/?page=2"), html=True)
+        self.assertRedirects(response, "/public/help/?page=2", fetch_redirect_response=False)
+        self.assertEqual(self.client.get("/public/help/?page=2").status_code, 200)
 
     def test_back_goes_to_the_dashboard_when_the_person_may_not_open_the_page(self):
         # A person with no role is refused the systems page.
         self.sign_in()
 
         with self.assertLogs("django.request", level="WARNING"):
-            response = self.send_from("http://testserver/view-systems/")
+            response = self.send_and_go_back("http://testserver/view-systems/")
 
-        self.assertContains(response, self.back_link("/my-account/"), html=True)
+            self.assertRedirects(response, "/view-systems/", fetch_redirect_response=False)
+            self.assertRedirects(self.client.get("/view-systems/"), "/my-account/", fetch_redirect_response=False)
 
     def test_back_goes_to_the_dashboard_when_the_page_has_gone(self):
         self.sign_in()
-        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/"})
-        sent_url = self.post().url
+        gone = patch(SYSTEMS_PAGE, side_effect=Http404("gone"))
 
-        for status in [404, 302, 500]:
-            with self.subTest(status=status), patch(PAGE_HANDLER) as handler:
-                handler.return_value.get_response.return_value.status_code = status
-                response = self.client.get(sent_url)
+        with self.assertLogs("django.request", level="WARNING"), gone:
+            self.assertEqual(self.client.get("/view-systems/").status_code, 404)
+            response = self.send_and_go_back("http://testserver/view-systems/")
 
-                self.assertContains(response, self.back_link("/my-account/"), html=True)
+            self.assertRedirects(response, "/view-systems/", fetch_redirect_response=False)
+            self.assertRedirects(self.client.get("/view-systems/"), "/my-account/", fetch_redirect_response=False)
 
-    def test_back_goes_to_the_dashboard_when_the_page_cannot_be_checked(self):
+    def test_back_fallback_is_used_for_that_one_visit_only(self):
         self.sign_in()
-        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/"})
-        sent_url = self.post().url
 
-        with patch(PAGE_HANDLER, side_effect=RuntimeError(TEXT)), self.assertLogs(LOGGER, level="WARNING") as logs:
-            response = self.client.get(sent_url)
+        with self.assertLogs("django.request", level="WARNING"):
+            self.send_and_go_back("http://testserver/view-systems/")
+            self.assertEqual(self.client.get("/view-systems/").status_code, 302)
 
-        self.assertContains(response, self.back_link("/my-account/"), html=True)
-        self.assertEqual(logs.output, [f"WARNING:{LOGGER}:Feedback return page could not be checked (RuntimeError)"])
+            # Opening the same page again shows what the service normally shows.
+            self.assertEqual(self.client.get("/view-systems/").status_code, 403)
 
-    def test_back_checks_the_page_as_the_person_without_posting_anything(self):
+    def test_back_fallback_leaves_other_pages_alone(self):
         self.sign_in()
-        self.client.get(FORM_URL, headers={"referer": "http://testserver/public/help/?page=2"})
-        sent_url = self.post().url
 
-        with patch(PAGE_HANDLER) as handler:
-            handler.return_value.get_response.return_value.status_code = 200
-            self.client.get(sent_url)
+        with self.assertLogs("django.request", level="WARNING"):
+            self.send_and_go_back("http://testserver/public/help/")
 
-        request = handler.return_value.get_response.call_args.args[0]
-        self.assertEqual((request.method, request.path, request.GET["page"]), ("GET", "/public/help/", "2"))
-        self.assertEqual(request.COOKIES, {name: cookie.value for name, cookie in self.client.cookies.items()})
+            # Not the page the person was sent back to.
+            self.assertEqual(self.client.get("/view-systems/").status_code, 403)
+            self.assertEqual(self.client.get("/no-such-page/").status_code, 404)
+
+    def test_back_fallback_is_not_used_after_a_minute(self):
+        self.sign_in()
+
+        with self.assertLogs("django.request", level="WARNING"):
+            self.send_and_go_back("http://testserver/view-systems/")
+            with patch("webcaf.middleware.time.time", return_value=time.time() + 61):
+                self.assertEqual(self.client.get("/view-systems/").status_code, 403)
+
+    def test_back_fallback_is_cleared_when_the_form_is_opened_again(self):
+        self.sign_in()
+
+        with self.assertLogs("django.request", level="WARNING"):
+            self.send_and_go_back("http://testserver/view-systems/")
+            self.client.get(FORM_URL)
+
+            self.assertEqual(self.client.get("/view-systems/").status_code, 403)
+
+    def test_back_step_goes_to_the_start_page_when_signed_out(self):
+        self.assertRedirects(self.client.get(BACK_URL), "/")
+
+    def test_back_step_goes_to_the_dashboard_when_the_page_is_not_known(self):
+        self.sign_in()
+
+        self.assertRedirects(self.client.get(BACK_URL), "/my-account/", fetch_redirect_response=False)
+
+    def test_back_never_requests_the_page_before_the_person_does(self):
+        self.sign_in()
+
+        with patch(SYSTEMS_PAGE) as view:
+            self.send_from("http://testserver/view-systems/")
+            self.client.get(BACK_URL)
+
+        view.assert_not_called()
 
     def test_back_goes_to_the_start_page_when_signed_out(self):
         for referrer in [None, "http://testserver/public/help/", "http://testserver/view-systems/"]:
@@ -427,9 +466,9 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.post(feedback="")
         self.client.get(FORM_URL, headers={"referer": "http://testserver/public/feedback/"})
 
-        response = self.client.get(self.post().url)
+        self.assertContains(self.client.get(self.post().url), self.back_link(BACK_URL), html=True)
 
-        self.assertContains(response, self.back_link("/public/help/"), html=True)
+        self.assertRedirects(self.client.get(BACK_URL), "/public/help/")
 
     def test_back_forgets_an_earlier_page_when_the_form_is_opened_directly(self):
         self.sign_in()

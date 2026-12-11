@@ -1,12 +1,9 @@
-import io
 import logging
-from functools import lru_cache
+import time
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.core.handlers.base import BaseHandler
-from django.core.handlers.wsgi import WSGIRequest
 from django.db import DatabaseError, transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
@@ -14,9 +11,11 @@ from django.urls import Resolver404, resolve, reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.generic import FormView, TemplateView
 
+from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
 from webcaf.webcaf.forms.feedback import FeedbackForm
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, send_notify_email
@@ -55,39 +54,6 @@ def referring_page(request: HttpRequest) -> str | None:
     return f"{parts.path}?{parts.query}" if parts.query else parts.path
 
 
-@lru_cache(maxsize=1)
-def _page_handler() -> BaseHandler:
-    handler = BaseHandler()
-    handler.load_middleware()
-    return handler
-
-
-def page_is_open(request: HttpRequest, page: str) -> bool:
-    """
-    Whether the person can open this WebCAF page now.
-
-    The page is requested inside the server with the person's own cookies, so the
-    sign-in, two-factor and permission checks that would meet them are the ones
-    that answer. Anything but the page itself (not found, forbidden, a redirect,
-    an error) counts as not open.
-    """
-    parts = urlsplit(page)
-    environ = {
-        **request.META,
-        "REQUEST_METHOD": "GET",
-        "PATH_INFO": parts.path,
-        "QUERY_STRING": parts.query,
-        "CONTENT_LENGTH": "0",
-        "CONTENT_TYPE": "",
-        "wsgi.input": io.BytesIO(),
-    }
-    try:
-        return _page_handler().get_response(WSGIRequest(environ)).status_code == 200
-    except Exception as error:
-        logger.warning("Feedback return page could not be checked (%s)", type(error).__name__)
-        return False
-
-
 def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
     """Email saved feedback to the support mailbox. A failure never reaches the person."""
     template_id = settings.NOTIFY_FEEDBACK_TEMPLATE_ID
@@ -122,6 +88,7 @@ class FeedbackView(FormView):
     def get(self, request, *args, **kwargs):
         # Opening the form again closes the confirmation page of an earlier submission.
         request.session.pop(SENT_SESSION_KEY, None)
+        request.session.pop(FEEDBACK_RETURNING_SESSION_KEY, None)
         page = referring_page(request)
         if page is None:
             request.session.pop(RETURN_SESSION_KEY, None)
@@ -171,13 +138,31 @@ class FeedbackSentView(TemplateView):
 
     def back_url(self) -> str:
         """
-        The page the form was opened from when signed in; the start page when signed out.
-
-        A page that has gone, or that the person may no longer open, gives the dashboard.
+        Where Back to the service goes: the start page when signed out, the dashboard
+        when the originating page is not known, otherwise the return step below.
         """
         if not self.request.user.is_authenticated:
             return reverse("index")
-        page = self.request.session.get(RETURN_SESSION_KEY)
-        if page and page_is_open(self.request, page):
-            return page
+        if self.request.session.get(RETURN_SESSION_KEY):
+            return reverse("feedback-back")
         return reverse("my-account")
+
+
+@method_decorator(never_cache, name="dispatch")
+class FeedbackBackView(View):
+    """
+    Sends the person back to the page the form was opened from.
+
+    The visit is marked in the session, so that if the page has gone or the person
+    may no longer open it, FeedbackReturnFallbackMiddleware sends them to the
+    dashboard. The page itself is only ever requested once, by the person.
+    """
+
+    def get(self, request):
+        if not request.user.is_authenticated:
+            return redirect("index")
+        page = request.session.get(RETURN_SESSION_KEY)
+        if not page:
+            return redirect("my-account")
+        request.session[FEEDBACK_RETURNING_SESSION_KEY] = {"page": page, "at": time.time()}
+        return redirect(page)
