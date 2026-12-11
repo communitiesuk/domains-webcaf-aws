@@ -2,6 +2,7 @@ import contextvars
 import hashlib
 import hmac
 import logging
+import time
 from abc import abstractmethod
 from datetime import timedelta
 
@@ -11,6 +12,10 @@ from django.utils.deprecation import MiddlewareMixin
 from webcaf.webcaf.utils.session import SessionUtil
 
 log_context: contextvars.ContextVar = contextvars.ContextVar("log_context", default={})
+
+# Set by Back to the service on the feedback confirmation page, for one visit.
+FEEDBACK_RETURNING_SESSION_KEY = "feedback_returning"
+FEEDBACK_RETURNING_SECONDS = 60
 
 
 def disable_dns_prefetch(get_response):
@@ -219,3 +224,29 @@ class AssessmentNotSelectedHandlerMiddleware(AbstractAssessmentErrorHandlerMiddl
 
     def handle_exception(self, request, exception):
         return redirect("view-draft-assessments")
+
+
+class FeedbackReturnFallbackMiddleware:
+    """
+    Sends a person to the dashboard when Back to the service leads to a page that
+    has gone or that they may no longer open.
+
+    It acts only on a "not found" or "forbidden" response, and only for the one
+    visit that the feedback confirmation page marked in the session. Every other
+    response passes through untouched.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if response.status_code not in (403, 404) or not hasattr(request, "session"):
+            return response
+        returning = request.session.get(FEEDBACK_RETURNING_SESSION_KEY)
+        if not isinstance(returning, dict) or returning.get("page") != request.get_full_path():
+            return response
+        del request.session[FEEDBACK_RETURNING_SESSION_KEY]
+        if time.time() - returning.get("at", 0) > FEEDBACK_RETURNING_SECONDS:
+            return response
+        return redirect("my-account" if request.user.is_authenticated else "index")

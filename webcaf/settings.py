@@ -97,6 +97,7 @@ MIDDLEWARE = [
     "webcaf.middleware.AssessmentNotSelectedHandlerMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "webcaf.auth.LoginRequiredMiddleware",
+    "webcaf.middleware.FeedbackReturnFallbackMiddleware",
     "webcaf.middleware.LastOrganisationCookieMiddleware",
     "webcaf.middleware.DisableCacheMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",
@@ -231,6 +232,9 @@ LOGGING = {
         "exclude_email_queries": {
             "()": "webcaf.logging_filters.ExcludeEmailQueriesFilter",
         },
+        "exclude_feedback_queries": {
+            "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -251,7 +255,7 @@ LOGGING = {
             "formatter": "verbose",
             # Child logger records bypass parent logger filters, but not the
             # emitting handler's filters. Keep application logging independent.
-            "filters": ["request_context", "exclude_email_queries"],
+            "filters": ["request_context", "exclude_email_queries", "exclude_feedback_queries"],
         },
         "discard": {
             "class": "logging.NullHandler",
@@ -266,7 +270,7 @@ LOGGING = {
         # Get SQL query logs in development
         "django.db.backends": {
             "handlers": ["database_console"],
-            "filters": ["exclude_email_queries"],
+            "filters": ["exclude_email_queries", "exclude_feedback_queries"],
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
@@ -457,6 +461,10 @@ NOTIFY_REVIEW_FINALISED_TEMPLATE_ID = env.str("NOTIFY_REVIEW_FINALISED_TEMPLATE_
 NOTIFY_TIP_APPROVED_TEMPLATE_ID = env.str("NOTIFY_TIP_APPROVED_TEMPLATE_ID", "")
 NOTIFY_TIP_REJECTED_TEMPLATE_ID = env.str("NOTIFY_TIP_REJECTED_TEMPLATE_ID", "")
 NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "")
+# Feedback is always saved. The email to the support mailbox is sent only once
+# its template ID is set.
+NOTIFY_FEEDBACK_TEMPLATE_ID = env.str("NOTIFY_FEEDBACK_TEMPLATE_ID", "")
+FEEDBACK_NOTIFY_EMAIL = env.str("FEEDBACK_NOTIFY_EMAIL", "caf@localdigital.gov.uk")
 
 OIDC_RP_SCOPES = env.str("OIDC_RP_SCOPES", "openid email profile")
 OIDC_RP_SIGN_ALGO = env.str("OIDC_RP_SIGN_ALGO", "RS256")
@@ -495,6 +503,8 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
+    from webcaf.sentry_scrubbing import scrub_feedback_event
+
     def scrub_headers(event, hint):
         request = event.get("request", {})
         headers = request.get("headers", {})
@@ -507,7 +517,7 @@ if SENTRY_DSN:
         request["headers"] = headers
         event["request"] = request
 
-        return event
+        return scrub_feedback_event(event, hint)
 
     def scrub_span_headers(span, hint):
         # sentry-sdk 3 sends traces as spans and puts each request header in
