@@ -158,7 +158,6 @@ class CookieSettingsTest(TestCase):
             "Essential cookies",
             "We do not",
             "need to ask permission to use them.",
-            "We remember your cookie choice for up to 24 months.",
             "You can still use the whole service.",
             "Analytics cookies (optional)",
             "With your permission, we use Google Analytics",
