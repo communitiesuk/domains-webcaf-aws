@@ -15,14 +15,20 @@ def sign_in_url():
     return reverse(settings.LOGIN_URL)
 
 
+def signed_in_home(user):
+    """Where a signed-in person belongs: Django Admin for staff, the dashboard for everyone else."""
+    return "admin:index" if user.is_staff else "my-account"
+
+
 @never_cache
 def signed_out(request):
     """
     Confirm a manual sign-out. The page is public and needs no session.
-    Someone who is still signed in has not signed out, so they go to their dashboard.
+    Someone who is still signed in has not signed out, so they go to their dashboard
+    (Django Admin for staff, who have no main-service profile).
     """
     if request.user.is_authenticated:
-        return redirect("my-account")
+        return redirect(signed_in_home(request.user))
     return render(request, "signed-out.html", context={"sign_in_url": sign_in_url()})
 
 
@@ -41,7 +47,7 @@ def session_expired(request):
     if request.user.is_authenticated:
         is_staff = request.user.is_staff
         if not session_has_timed_out(request):
-            return redirect("admin:index" if is_staff else "my-account")
+            return redirect(signed_in_home(request.user))
         logout_url = None if is_staff else provider_logout_url(request)
         auth.logout(request)
         request.session.flush()

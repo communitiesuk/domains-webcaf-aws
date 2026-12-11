@@ -69,6 +69,15 @@ class SignedOutPageTest(SignOutPagesTestCase):
         self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
         self.assertIn("_auth_user_id", self.client.session)
 
+    def test_signed_in_staff_are_sent_to_django_admin(self):
+        staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
+        self.client.force_login(staff)
+
+        response = self.client.get(reverse("signed-out"))
+
+        self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
+        self.assertIn("_auth_user_id", self.client.session)
+
     def test_page_is_not_cached(self):
         response = self.client.get(reverse("signed-out"))
 
