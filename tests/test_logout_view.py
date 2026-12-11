@@ -124,7 +124,7 @@ class LogoutViewTest(TestCase):
 
         response = self.client.post(reverse("logout"))
 
-        self.assertRedirects(response, reverse("index"))
+        self.assertRedirects(response, reverse("signed-out"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
     @override_settings(SSO_MODE="one-login")
@@ -132,7 +132,7 @@ class LogoutViewTest(TestCase):
     def test_provider_logout_failure_still_clears_local_session(self, get_logout_url):
         response = self.client.post(reverse("logout"))
 
-        self.assertRedirects(response, reverse("index"))
+        self.assertRedirects(response, reverse("signed-out"))
         self.assertNotIn("_auth_user_id", self.client.session)
         get_logout_url.assert_called_once()
 

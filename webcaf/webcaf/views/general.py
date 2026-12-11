@@ -1,4 +1,5 @@
 import logging
+import time
 from functools import wraps
 from typing import Any
 from urllib.parse import urlencode
@@ -12,10 +13,16 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.views.generic import FormView, TemplateView
 from govuk_onelogin_django.utils import get_one_login_logout_url
-from requests import RequestException
 
 from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
 from webcaf.webcaf.utils.session import SessionUtil
+
+# Set at sign-out when the browser leaves for the provider. The provider returns to the
+# start page address, so the start page uses it to show the sign-out confirmation instead.
+SIGNED_OUT_SESSION_KEY = "signed_out_at"
+# The same, for an automatic sign-out: the start page shows the automatic sign-out page.
+TIMED_OUT_SESSION_KEY = "timed_out_at"
+SIGNED_OUT_RETURN_SECONDS = 5 * 60
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -25,6 +32,14 @@ class Index(TemplateView):
     """
 
     template_name = "index.html"
+
+    def get(self, request, *args, **kwargs):
+        # Redirect before anything is rendered, so the start page is never seen.
+        for session_key, page in ((TIMED_OUT_SESSION_KEY, "session-expired"), (SIGNED_OUT_SESSION_KEY, "signed-out")):
+            left_at = request.session.pop(session_key, None)
+            if left_at and not request.user.is_authenticated and time.time() - left_at < SIGNED_OUT_RETURN_SECONDS:
+                return redirect(page)
+        return super().get(request, *args, **kwargs)
 
 
 class AuthenticationErrorView(TemplateView):
@@ -119,17 +134,19 @@ class FormViewWithBreadcrumbs(FormView):
 logout_view_logger = logging.getLogger("logout_view")
 
 
-@require_POST
-def logout_view(request):
-    """End the local session and, where possible, the active provider session."""
-    logout_view_logger.info("Logging out user %s", request.user.pk)
+def provider_logout_url(request):
+    """
+    The address that ends the provider session, or None when there is none to use.
+    Call it before the local session ends: some providers need a token held in it.
+    """
     logout_url = None
 
     if settings.SSO_MODE == "one-login":
         try:
             post_logout_redirect_uri = request.build_absolute_uri(reverse("index"))
             logout_url = get_one_login_logout_url(request, post_logout_redirect_uri)
-        except (KeyError, RequestException, ValueError):
+        except Exception:
+            # Whatever goes wrong at the provider, the WebCAF session must still end.
             logout_view_logger.exception("Unable to create the GOV.UK One Login logout URL")
     elif settings.SSO_MODE == "internal-access":
         # IA selects the return URL from the registered client's app_url.
@@ -148,6 +165,18 @@ def logout_view(request):
                 }
             )
             logout_url = f"{settings.OIDC_OP_LOGOUT_ENDPOINT}?{query}"
+    return logout_url
+
+
+@require_POST
+def logout_view(request):
+    """End the local session and, where possible, the active provider session."""
+    logout_view_logger.info("Logging out user %s", request.user.pk)
+    logout_url = provider_logout_url(request)
 
     django_logout(request)
-    return redirect(logout_url or "index")
+    if not logout_url:
+        return redirect("signed-out")
+    # The old session is gone; this starts an empty one that only remembers the sign-out.
+    request.session[SIGNED_OUT_SESSION_KEY] = time.time()
+    return redirect(logout_url)

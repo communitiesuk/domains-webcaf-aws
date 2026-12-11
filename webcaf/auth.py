@@ -211,6 +211,7 @@ class LoginRequiredMiddleware:
             "/media",
             "/public/",
             "/session-expired/",
+            "/signed-out/",
             "/authentication-error/",
             "/logout/",
         ]
