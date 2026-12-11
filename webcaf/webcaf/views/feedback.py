@@ -162,7 +162,8 @@ class FeedbackBackView(View):
         if not request.user.is_authenticated:
             return redirect("index")
         page = request.session.get(RETURN_SESSION_KEY)
-        if not page:
+        # Checked when it was stored; checked again here so the redirect never leaves the site.
+        if not page or not url_has_allowed_host_and_scheme(page, allowed_hosts=None):
             return redirect("my-account")
         request.session[FEEDBACK_RETURNING_SESSION_KEY] = {"page": page, "at": time.time()}
         return redirect(page)

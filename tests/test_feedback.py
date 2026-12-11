@@ -421,6 +421,16 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
 
         self.assertRedirects(self.client.get(BACK_URL), "/my-account/", fetch_redirect_response=False)
 
+    def test_back_step_never_redirects_off_the_site(self):
+        self.sign_in()
+        for page in ["https://example.com/", "//example.com/", "javascript:alert(1)", "http://testserver/admin/"]:
+            with self.subTest(page=page):
+                session = self.client.session
+                session["feedback_return_url"] = page
+                session.save()
+
+                self.assertRedirects(self.client.get(BACK_URL), "/my-account/", fetch_redirect_response=False)
+
     def test_back_never_requests_the_page_before_the_person_does(self):
         self.sign_in()
 
