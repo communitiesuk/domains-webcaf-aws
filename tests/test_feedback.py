@@ -31,11 +31,10 @@ notify_on = override_settings(
 LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 
-# A high limit, so only the abuse tests meet the rate limit.
-@override_settings(DEBUG=False, CACHES=LOCAL_CACHE, FEEDBACK_RATE_LIMIT_PER_CLIENT=1000)
+@override_settings(DEBUG=False, CACHES=LOCAL_CACHE)
 class FeedbackTestCase(TestCase):
     def setUp(self):
-        # The rate limit counts in the cache; start each test from zero.
+        # Sessions are held in the cache; start each test from an empty one.
         cache.clear()
 
     def sign_in(self) -> User:
@@ -441,106 +440,7 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.assertContains(response, self.back_link("/my-account/"), html=True)
 
 
-@override_settings(FEEDBACK_RATE_LIMIT_PER_CLIENT=2, FEEDBACK_RATE_LIMIT_TOTAL=100, FEEDBACK_TRUSTED_PROXY_COUNT=2)
 class FeedbackAbuseProtectionTest(FeedbackTestCase):
-    def post_from(self, forwarded_for: str, **data):
-        return self.client.post(
-            FORM_URL, {"feedback": TEXT, "email": "", **data}, headers={"x-forwarded-for": forwarded_for}
-        )
-
-    def assert_refused(self, response):
-        self.assertEqual(response.status_code, 429)
-        self.assertTemplateUsed(response, "feedback/too-many.html")
-        self.assertContains(response, "You cannot send feedback at the moment", status_code=429)
-        self.assertNotContains(response, TEXT, status_code=429)
-
-    @notify_on
-    def test_abuse_rate_limit_refuses_feedback_over_the_limit_for_one_address(self):
-        with patch(SEND, return_value=[{"id": "notification-id"}]) as send:
-            for _ in range(2):
-                self.assertRedirects(self.post_from("203.0.113.7, 198.51.100.1"), SENT_URL)
-            with self.assertLogs(LOGGER, level="WARNING") as logs:
-                response = self.post_from("203.0.113.7, 198.51.100.1")
-
-        self.assert_refused(response)
-        self.assertEqual(Feedback.objects.count(), 2)
-        self.assertEqual(send.call_count, 2)
-        self.assertEqual(logs.output, [f"WARNING:{LOGGER}:Feedback refused: the rate limit was reached"])
-
-    def test_abuse_rate_limit_counts_each_address_separately(self):
-        for _ in range(2):
-            self.post_from("203.0.113.7, 198.51.100.1")
-
-        self.assertRedirects(self.post_from("203.0.113.8, 198.51.100.1"), SENT_URL)
-
-    def test_abuse_rate_limit_ignores_addresses_the_sender_wrote_into_the_header(self):
-        for spoofed in ["10.0.0.1", "10.0.0.2", "10.0.0.3"]:
-            response = self.post_from(f"{spoofed}, 203.0.113.7, 198.51.100.1")
-
-        self.assert_refused(response)
-        self.assertEqual(Feedback.objects.count(), 2)
-
-    def test_abuse_rate_limit_does_not_trust_a_header_that_skipped_the_proxies(self):
-        # One entry where two proxies are expected: the sender wrote it, so it is ignored
-        # and every request is counted against the connecting address.
-        for spoofed in ["10.0.0.1", "10.0.0.2", "10.0.0.3"]:
-            response = self.post_from(spoofed)
-
-        self.assert_refused(response)
-        self.assertEqual(Feedback.objects.count(), 2)
-
-    def test_abuse_rate_limit_uses_the_connecting_address_without_the_header(self):
-        for _ in range(3):
-            response = self.client.post(FORM_URL, {"feedback": TEXT, "email": ""})
-
-        self.assert_refused(response)
-
-    def test_abuse_rate_limit_does_not_count_feedback_that_fails_validation(self):
-        for _ in range(5):
-            self.post_from("203.0.113.7, 198.51.100.1", feedback="")
-
-        self.assertRedirects(self.post_from("203.0.113.7, 198.51.100.1"), SENT_URL)
-
-    @override_settings(FEEDBACK_RATE_LIMIT_PER_CLIENT=100, FEEDBACK_RATE_LIMIT_TOTAL=3)
-    def test_abuse_rate_limit_caps_feedback_from_many_addresses_together(self):
-        for last in range(3):
-            self.assertRedirects(self.post_from(f"203.0.113.{last}, 198.51.100.1"), SENT_URL)
-
-        self.assert_refused(self.post_from("203.0.113.99, 198.51.100.1"))
-        self.assertEqual(Feedback.objects.count(), 3)
-
-    def test_abuse_rate_limit_never_stores_the_address_itself(self):
-        self.post_from("203.0.113.7, 198.51.100.1")
-
-        self.assertFalse(any("203.0.113.7" in key for key in cache._cache))
-
-    def test_abuse_rate_limit_allows_feedback_when_the_cache_fails(self):
-        with (
-            patch("webcaf.webcaf.utils.feedback_limits._count", side_effect=ConnectionError("cache down")),
-            self.assertLogs("webcaf.webcaf.utils.feedback_limits", level="WARNING"),
-        ):
-            response = self.post_from("203.0.113.7, 198.51.100.1")
-
-        self.assertRedirects(response, SENT_URL)
-        self.assertEqual(Feedback.objects.count(), 1)
-
-    @notify_on
-    def test_abuse_hidden_field_filled_in_is_confirmed_but_not_stored_or_sent(self):
-        with patch(SEND) as send, self.assertLogs(LOGGER, level="INFO") as logs:
-            response = self.post(email=EMAIL, contact_reference="https://example.com")
-
-        self.assertRedirects(response, SENT_URL)
-        self.assertEqual(Feedback.objects.count(), 0)
-        send.assert_not_called()
-        self.assertEqual(logs.output, [f"INFO:{LOGGER}:Feedback discarded: the hidden field was filled in"])
-
-    def test_abuse_hidden_field_is_hidden_from_people(self):
-        response = self.client.get(FORM_URL)
-
-        self.assertContains(response, '<div class="govuk-visually-hidden" aria-hidden="true">')
-        self.assertContains(response, 'name="contact_reference"')
-        self.assertContains(response, 'tabindex="-1" autocomplete="off"')
-
     def test_abuse_form_requires_a_csrf_token(self):
         from django.test import Client
 
@@ -620,7 +520,6 @@ class FeedbackPrivacyTest(FeedbackTestCase):
         with patch(SEND, side_effect=failure):
             self.post(email=EMAIL)
             self.post(feedback="", email=EMAIL)
-            self.post(email=EMAIL, contact_reference="filled")
         with patch(SEND, return_value=[{"id": "notification-id"}]):
             self.client.get(self.post(email=EMAIL).url)
 

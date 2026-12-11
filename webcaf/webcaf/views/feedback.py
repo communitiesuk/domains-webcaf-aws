@@ -20,7 +20,6 @@ from django.views.generic import FormView, TemplateView
 from webcaf.webcaf.forms.feedback import FeedbackForm
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, send_notify_email
-from webcaf.webcaf.utils.feedback_limits import submission_allowed
 
 # Nothing logged here may contain the feedback text or the email address.
 logger = logging.getLogger(__name__)
@@ -137,15 +136,6 @@ class FeedbackView(FormView):
         return context
 
     def form_valid(self, form):
-        if form.cleaned_data["contact_reference"]:
-            # Automated: show the confirmation so the sender learns nothing, and keep nothing.
-            logger.info("Feedback discarded: the hidden field was filled in")
-            self.request.session[SENT_SESSION_KEY] = True
-            return super().form_valid(form)
-        if not submission_allowed(self.request):
-            logger.warning("Feedback refused: the rate limit was reached")
-            return render(self.request, "feedback/too-many.html", status=429)
-
         try:
             with transaction.atomic():
                 feedback = Feedback.objects.create(

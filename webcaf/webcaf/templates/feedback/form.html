@@ -59,13 +59,6 @@
                            aria-describedby="{{ form.email.id_for_label }}-hint{% if form.email.errors %} {{ form.email.id_for_label }}-error{% endif %}">
                 </div>
 
-                {# Not for people: hidden from sight, screen readers and the keyboard. #}
-                <div class="govuk-visually-hidden" aria-hidden="true">
-                    <label for="{{ form.contact_reference.id_for_label }}">Leave this field empty</label>
-                    <input id="{{ form.contact_reference.id_for_label }}" name="{{ form.contact_reference.html_name }}"
-                           type="text" tabindex="-1" autocomplete="off">
-                </div>
-
                 <button type="submit" class="govuk-button" data-module="govuk-button">Send feedback</button>
             </form>
         </div>

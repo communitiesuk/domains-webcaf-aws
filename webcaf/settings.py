@@ -464,13 +464,6 @@ NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "
 # its template ID is set.
 NOTIFY_FEEDBACK_TEMPLATE_ID = env.str("NOTIFY_FEEDBACK_TEMPLATE_ID", "")
 FEEDBACK_NOTIFY_EMAIL = env.str("FEEDBACK_NOTIFY_EMAIL", "caf@localdigital.gov.uk")
-# Feedback sent in each window: by one client address, and by everyone together.
-FEEDBACK_RATE_LIMIT_PER_CLIENT = env.int("FEEDBACK_RATE_LIMIT_PER_CLIENT", 5)
-FEEDBACK_RATE_LIMIT_TOTAL = env.int("FEEDBACK_RATE_LIMIT_TOTAL", 100)
-FEEDBACK_RATE_LIMIT_WINDOW_SECONDS = env.int("FEEDBACK_RATE_LIMIT_WINDOW_SECONDS", 3600)
-# Proxies in front of the application that append to X-Forwarded-For
-# (CloudFront and the load balancer). 0 uses the connecting address.
-FEEDBACK_TRUSTED_PROXY_COUNT = env.int("FEEDBACK_TRUSTED_PROXY_COUNT", 2)
 
 OIDC_RP_SCOPES = env.str("OIDC_RP_SCOPES", "openid email profile")
 OIDC_RP_SIGN_ALGO = env.str("OIDC_RP_SIGN_ALGO", "RS256")
