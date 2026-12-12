@@ -8,7 +8,7 @@ for enforcing authentication requirements across the application.
 import logging
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model
 from django.http import HttpRequest
 from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse
@@ -21,6 +21,11 @@ from webcaf.webcaf.models import AllowedEmailDomain
 from webcaf.webcaf.utils import mask_email
 
 EMAIL_DOMAIN_REJECTED_SESSION_KEY = "email_domain_rejected"
+
+# The identity provider backends. Only a session made by one of these may open
+# protected frontend pages. A session made by any other backend, such as the Django
+# Admin password sign-in, is an administration session and stays within Django Admin.
+APPROVED_FRONTEND_BACKENDS = frozenset({"webcaf.auth.OIDCBackend", "webcaf.auth.OneLoginBackend"})
 
 
 class OIDCBackend(OIDCAuthenticationBackend):
@@ -225,6 +230,19 @@ class LoginRequiredMiddleware:
             "/sitemap.xml",
         ]
 
+    @staticmethod
+    def _session_may_open(request) -> bool:
+        """
+        Say whether an authenticated session may open the requested protected path.
+
+        Django Admin accepts any session and applies its own staff check. The 2FA page
+        is shared by administrators and frontend users. Every other protected path needs
+        a session made by an identity provider backend.
+        """
+        if request.path.startswith("/admin") or request.path == reverse("verify-2fa-token"):
+            return True
+        return request.session.get(BACKEND_SESSION_KEY) in APPROVED_FRONTEND_BACKENDS
+
     def __call__(self, request):
         """
         Process the request and enforce authentication requirements.
@@ -266,6 +284,16 @@ class LoginRequiredMiddleware:
                     return self.get_response(request)
 
                 self.logger.debug("Force authentication for %s", request.path)
+                return redirect(settings.LOGIN_URL)
+
+            # An administration session must not open the frontend, even when the account
+            # has a UserProfile. Send it to the provider sign-in instead.
+            if not self._session_may_open(request):
+                self.logger.info(
+                    "Session for user %s was not made by an identity provider. Redirecting %s to sign-in",
+                    request.user.id,
+                    request.path,
+                )
                 return redirect(settings.LOGIN_URL)
 
             # If the user is authenticated, check if they're verified'

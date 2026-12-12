@@ -7,6 +7,7 @@ for non-exempt URLs and handles 2FA verification.
 
 from unittest.mock import Mock, patch
 
+from django.contrib.auth import BACKEND_SESSION_KEY
 from django.http import HttpRequest, HttpResponse
 from django.test import TestCase, override_settings
 from django.urls import Resolver404, reverse
@@ -36,6 +37,8 @@ class LoginRequiredMiddlewareTest(TestCase):
         self.get_response = Mock(return_value=HttpResponse("OK"))
         self.middleware = LoginRequiredMiddleware(self.get_response)
         self.request = HttpRequest()
+        # A frontend session is one made by the identity provider backend.
+        self.request.session = {BACKEND_SESSION_KEY: "webcaf.auth.OneLoginBackend"}
         self.user = make_user(authenticated=True, verified=True, staff=False, user_id=42)
 
     def test_middleware_initialization(self):
@@ -253,6 +256,57 @@ class LoginRequiredMiddlewareTest(TestCase):
             response = self.middleware(self.request)
             self.assertEqual(response.status_code, 200, f"Expected admin passthrough for {path}")
             self.get_response.assert_called_with(self.request)
+
+    @override_settings(ENABLED_2FA=False)
+    def test_admin_password_session_is_redirected_from_the_frontend(self):
+        """A session made by the Django Admin password sign-in cannot open a frontend page."""
+        self.request.session = {BACKEND_SESSION_KEY: "django.contrib.auth.backends.ModelBackend"}
+        self.request.path = self.request.path_info = reverse("my-account")
+        self.request.user = make_user(authenticated=True, staff=True)
+
+        response = self.middleware(self.request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse("one_login:login"))
+        self.get_response.assert_not_called()
+
+    @override_settings(ENABLED_2FA=False)
+    def test_session_from_any_other_backend_is_redirected_from_the_frontend(self):
+        """Only the provider backends are approved, so a new administration backend is refused by default."""
+        self.request.session = {BACKEND_SESSION_KEY: "webcaf.entra_admin.EntraAdminBackend"}
+        self.request.path = self.request.path_info = reverse("my-account")
+        self.request.user = make_user(authenticated=True, staff=True)
+
+        response = self.middleware(self.request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse("one_login:login"))
+        self.get_response.assert_not_called()
+
+    @override_settings(ENABLED_2FA=False)
+    def test_session_without_a_recorded_backend_is_redirected_from_the_frontend(self):
+        self.request.session = {}
+        self.request.path = self.request.path_info = reverse("my-account")
+        self.request.user = self.user
+
+        response = self.middleware(self.request)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse("one_login:login"))
+
+    @override_settings(ENABLED_2FA=False)
+    def test_admin_password_session_keeps_django_admin_and_the_2fa_page(self):
+        """Django Admin and the shared 2FA page stay open to an administration session."""
+        self.request.session = {BACKEND_SESSION_KEY: "django.contrib.auth.backends.ModelBackend"}
+        self.request.user = make_user(authenticated=True, staff=True)
+
+        for path in [reverse("admin:index"), reverse("verify-2fa-token")]:
+            with self.subTest(path=path):
+                self.request.path = self.request.path_info = path
+
+                response = self.middleware(self.request)
+
+                self.assertEqual(response.status_code, 200)
 
     @override_settings(ENABLED_2FA=True)
     def test_authenticated_verified_user_allowed_with_2fa_enabled(self):
