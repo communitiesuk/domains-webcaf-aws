@@ -22,14 +22,15 @@ The links and their order are listed once, in `FOOTER_LINKS` in `webcaf/webcaf/t
 
 **Get help** opens `/public/help/`. Its text is in `webcaf/webcaf/templates/help.html`.
 
-Three addresses on the page are settings, each read from an environment variable of the same name, so they can be
+Two addresses on the page are settings, each read from an environment variable of the same name, so they can be
 changed per environment without a code change:
 
 | Setting | Used for | Default |
 |---|---|---|
 | `GET_HELP_GUIDANCE_URL` | Read the CAF for local government guidance | the guidance page on security.gov.uk |
 | `GET_HELP_WEBINARS_URL` | Watch previous webinars on the Local Digital website | `https://www.localdigital.gov.uk/` (placeholder) |
-| `GET_HELP_FEEDBACK_URL` | Give feedback button | `#` (placeholder until the feedback form exists) |
+
+The **Give feedback** button opens the feedback form at `/public/feedback/`.
 
 The Back link goes to the page the person came from when that page is on WebCAF. Otherwise it goes to the dashboard
 (signed in) or the start page (signed out).

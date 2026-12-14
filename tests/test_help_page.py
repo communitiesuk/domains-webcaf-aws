@@ -9,14 +9,12 @@ from tests.test_views.base_view_test import BaseViewTest
 HEADING = '<h1 class="govuk-heading-l">Get help with the CAF for local government</h1>'
 GUIDANCE_URL = "https://guidance.example.gov.uk/caf/"
 WEBINARS_URL = "https://webinars.example.gov.uk/recordings/"
-FEEDBACK_URL = "/feedback-form/"
 
 
 @override_settings(
     ENABLED_2FA=False,
     GET_HELP_GUIDANCE_URL=GUIDANCE_URL,
     GET_HELP_WEBINARS_URL=WEBINARS_URL,
-    GET_HELP_FEEDBACK_URL=FEEDBACK_URL,
 )
 class GetHelpPageTest(BaseViewTest):
     def main_content(self, response):
@@ -200,9 +198,21 @@ class GetHelpPageTest(BaseViewTest):
     def test_give_feedback_button_goes_to_the_feedback_form(self):
         attributes = self.link(self.client.get(reverse("help")), "Give feedback")
 
-        self.assertEqual(attributes["href"], FEEDBACK_URL)
+        self.assertEqual(attributes["href"], reverse("feedback"))
         self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary")
         self.assertNotIn("target", attributes)
+
+    def test_give_feedback_button_opens_the_form_signed_out_and_signed_in(self):
+        signed_in, _ = self._login_with_role("organisation_user", self.test_organisation)
+        for name, client in [("signed out", self.client), ("signed in", signed_in)]:
+            with self.subTest(name):
+                href = self.link(client.get(reverse("help")), "Give feedback")["href"]
+
+                response = client.get(href, headers={"referer": f"http://testserver{reverse('help')}"})
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, "feedback/form.html")
+                self.assertContains(response, "Give feedback on this service")
 
 
 @override_settings(ENABLED_2FA=False)
@@ -221,5 +231,5 @@ class GetHelpPageDefaultLinksTest(BaseViewTest):
             "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/",
         )
 
-    def test_give_feedback_button_stays_on_the_page_until_the_feedback_form_exists(self):
-        self.assertEqual(self.href("Give feedback"), "#")
+    def test_give_feedback_button_goes_to_the_feedback_form_without_any_setting(self):
+        self.assertEqual(self.href("Give feedback"), "/public/feedback/")
