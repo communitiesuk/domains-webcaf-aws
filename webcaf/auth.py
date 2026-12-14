@@ -28,6 +28,19 @@ EMAIL_DOMAIN_REJECTED_SESSION_KEY = "email_domain_rejected"
 APPROVED_FRONTEND_BACKENDS = frozenset({"webcaf.auth.OIDCBackend", "webcaf.auth.OneLoginBackend"})
 
 
+def is_administration_session(request) -> bool:
+    """
+    Say whether the request carries a signed-in session that no identity provider backend made.
+
+    That is a Django Admin session. It is redirected to the provider sign-in when it asks
+    for a protected frontend page, so it can arrive at the provider callback still signed in.
+    """
+    session = getattr(request, "session", None)
+    backend = session.get(BACKEND_SESSION_KEY) if session is not None else None
+    # Django records the backend's dotted path at sign-in and removes it at sign-out.
+    return isinstance(backend, str) and backend not in APPROVED_FRONTEND_BACKENDS
+
+
 class OIDCBackend(OIDCAuthenticationBackend):
     """
     Custom OIDC authentication backend for creating and updating local user representations.
@@ -67,6 +80,11 @@ class OIDCBackend(OIDCAuthenticationBackend):
             }
         """
         user_email = claims.get("email")
+        # Following the sign-in redirect from Django Admin must not make a frontend account.
+        if is_administration_session(getattr(self, "request", None)):
+            self.logger.warning("Rejected automatic OIDC user creation during a Django Admin session")
+            return None
+
         if not AllowedEmailDomain.allows_email(user_email):
             self.logger.warning(mask_email(f"Rejected automatic OIDC user creation for {user_email}"))
             self.request.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY] = True
@@ -158,6 +176,11 @@ class OneLoginBackend(BaseOneLoginBackend):
             return None
         if matching_users:
             return matching_users[0]
+
+        # Following the sign-in redirect from Django Admin must not make a frontend account.
+        if is_administration_session(request):
+            self.logger.warning("Rejected automatic One Login user creation during a Django Admin session")
+            return None
 
         if not AllowedEmailDomain.allows_email(email):
             self.logger.warning(mask_email(f"Rejected automatic One Login user creation for {email}"))
