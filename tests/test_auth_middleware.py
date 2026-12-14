@@ -7,8 +7,10 @@ for non-exempt URLs and handles 2FA verification.
 
 from unittest.mock import Mock, patch
 
+from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY
 from django.http import HttpRequest, HttpResponse
+from django.shortcuts import resolve_url
 from django.test import TestCase, override_settings
 from django.urls import Resolver404, reverse
 
@@ -267,7 +269,7 @@ class LoginRequiredMiddlewareTest(TestCase):
         response = self.middleware(self.request)
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse("one_login:login"))
+        self.assertEqual(response.url, resolve_url(settings.LOGIN_URL))
         self.get_response.assert_not_called()
 
     @override_settings(ENABLED_2FA=False)
@@ -280,7 +282,7 @@ class LoginRequiredMiddlewareTest(TestCase):
         response = self.middleware(self.request)
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse("one_login:login"))
+        self.assertEqual(response.url, resolve_url(settings.LOGIN_URL))
         self.get_response.assert_not_called()
 
     @override_settings(ENABLED_2FA=False)
@@ -292,7 +294,7 @@ class LoginRequiredMiddlewareTest(TestCase):
         response = self.middleware(self.request)
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse("one_login:login"))
+        self.assertEqual(response.url, resolve_url(settings.LOGIN_URL))
 
     @override_settings(ENABLED_2FA=False)
     def test_admin_password_session_keeps_django_admin_and_the_2fa_page(self):

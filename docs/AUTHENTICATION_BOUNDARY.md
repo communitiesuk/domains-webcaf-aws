@@ -168,6 +168,11 @@ and are accepted. Automated tests cover the boundary in One Login mode, and the
 One Login feature tests pass with the change. See
 [GOV.UK One Login](GOV_UK_ONE_LOGIN.md).
 
+Django offers a username and password to every authentication backend. The One Login
+backend returns nothing when it is given credentials, so the Django Admin password
+sign-in never acts on a One Login token left in the browser's session by an earlier
+sign-in attempt.
+
 ### Microsoft Entra ID for Django Admin
 
 CS-566 adds Entra ID as a sign-in for Django Admin. It was not merged when this page
@@ -197,6 +202,9 @@ frontend until it is added to `APPROVED_FRONTEND_BACKENDS`.
 
 - `tests/test_admin_session_boundary.py` signs in through the real `/admin/login/`
   form and through each provider backend, and checks the boundary from both sides.
+  One test reads every route from the URL configuration and requests each protected
+  one with seven HTTP methods from a Django Admin session. A new route that is meant
+  to be open without a frontend sign-in has to be added to the lists in that test.
 - `tests/test_auth_middleware.py` covers the middleware rule and its two exemptions.
 - `tests/test_admin_session_provider_callback.py` runs the real One Login and
   Internal Access callback views with a Django Admin session, with only the calls to

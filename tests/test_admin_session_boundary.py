@@ -10,12 +10,14 @@ records the password backend exactly as it does in the browser. Provider session
 made with ``force_login`` and the provider backend named explicitly.
 """
 
+import re
+
 from django.conf import settings
 from django.contrib.auth import BACKEND_SESSION_KEY
 from django.contrib.auth.models import User
 from django.shortcuts import resolve_url
 from django.test import Client, override_settings
-from django.urls import reverse
+from django.urls import URLResolver, get_resolver, resolve, reverse
 
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.webcaf.models import UserProfile
@@ -114,8 +116,7 @@ class TestAdminSessionRefused(AdminSessionBoundaryTest):
 
         for name in LEAD_PAGES:
             with self.subTest(page=name):
-                response = client.get(reverse(name))
-                self.assertNotEqual(response.status_code, 200)
+                self.assert_sent_to_provider_sign_in(client.get(reverse(name)))
 
     def test_staff_admin_session_with_a_profile_cannot_post_to_the_frontend(self):
         self.give_lead_profile(self.staff_user)
@@ -136,16 +137,24 @@ class TestSuperuserCannotBypass(AdminSessionBoundaryTest):
 
         for name in LEAD_PAGES:
             with self.subTest(page=name):
-                response = client.get(reverse(name))
-                self.assertNotEqual(response.status_code, 200)
+                self.assert_sent_to_provider_sign_in(client.get(reverse(name)))
 
     def test_superuser_who_adds_their_own_profile_in_admin_cannot_open_the_frontend(self):
         client = self.admin_sign_in(self.superuser)
-        self.give_lead_profile(self.superuser)
 
-        response = client.get(reverse("my-account"))
+        response = client.post(
+            reverse("admin:webcaf_userprofile_add"),
+            {
+                "user": self.superuser.pk,
+                "organisation": self.test_organisation.pk,
+                "role": "organisation_lead",
+                "_save": "Save",
+            },
+        )
 
-        self.assertNotEqual(response.status_code, 200)
+        self.assertRedirects(response, reverse("admin:webcaf_userprofile_changelist"), fetch_redirect_response=False)
+        self.assertTrue(UserProfile.objects.filter(user=self.superuser, role="organisation_lead").exists())
+        self.assert_sent_to_provider_sign_in(client.get(reverse("my-account")))
 
 
 class TestRedirectsToProviderSignIn(AdminSessionBoundaryTest):
@@ -163,6 +172,73 @@ class TestRedirectsToProviderSignIn(AdminSessionBoundaryTest):
         client = self.admin_sign_in(self.superuser)
 
         self.assert_sent_to_provider_sign_in(client.get(reverse("my-account")))
+
+
+class TestEveryProtectedRouteAndMethod(AdminSessionBoundaryTest):
+    """
+    AC2: the boundary holds on every protected route and for every HTTP method, not only the sampled pages.
+
+    The routes are read from the URL configuration, so a new route is covered without a change
+    here. A route that is meant to be open without a frontend sign-in has to be added to the
+    lists below, which makes opening one a deliberate change.
+    """
+
+    METHODS = ["get", "post", "put", "patch", "delete", "head", "options"]
+    # Open to an administration session: Django Admin and the shared email one-time password page.
+    ADMINISTRATION_PREFIXES = ("/admin/", "/verify-2fa-token/")
+    # Open without any sign-in: the providers' sign-in addresses, sign-out and the public pages.
+    PUBLIC_PREFIXES = (
+        "/one-login/",
+        "/oidc/",
+        "/logout/",
+        "/session-expired/",
+        "/authentication-error/",
+        "/public/",
+    )
+    PUBLIC_PATHS = ("/", "/review/", "/peer-review/", "/robots.txt", "/sitemap.xml")
+
+    @staticmethod
+    def all_routes(patterns=None, prefix=""):
+        """Yield every route in the URL configuration with its parameters filled in."""
+        for pattern in get_resolver().url_patterns if patterns is None else patterns:
+            route = prefix + str(pattern.pattern)
+            if isinstance(pattern, URLResolver):
+                yield from TestEveryProtectedRouteAndMethod.all_routes(pattern.url_patterns, route)
+            else:
+                route = re.sub(r"<int:[^>]+>", "1", route)
+                route = re.sub(r"<uuid:[^>]+>", "00000000-0000-0000-0000-000000000001", route)
+                yield "/" + re.sub(r"<[^>]+>", "x", route)
+
+    def protected_routes(self) -> list[str]:
+        open_prefixes = self.ADMINISTRATION_PREFIXES + self.PUBLIC_PREFIXES
+        routes = sorted(set(self.all_routes()))
+        return [route for route in routes if not route.startswith(open_prefixes) and route not in self.PUBLIC_PATHS]
+
+    def test_the_route_list_is_usable(self):
+        """Guard the sweep itself: every route must resolve, and the list must not be empty."""
+        routes = self.protected_routes()
+        self.assertGreater(len(routes), 50)
+        for route in routes:
+            with self.subTest(route=route):
+                resolve(route)
+
+    def test_admin_session_is_sent_to_sign_in_on_every_protected_route_and_method(self):
+        accounts = {"staff": self.staff_user, "superuser": self.superuser}
+        for label, user in accounts.items():
+            self.give_lead_profile(user)
+            client = self.admin_sign_in(user)
+            # A view that is reached by mistake may raise; report it as a route that was not redirected.
+            client.raise_request_exception = False
+            not_redirected = []
+            for route in self.protected_routes():
+                for method in self.METHODS:
+                    response = getattr(client, method)(route)
+                    if response.status_code != 302 or response.headers.get("Location") != resolve_url(
+                        settings.LOGIN_URL
+                    ):
+                        not_redirected.append(f"{method.upper()} {route} -> {response.status_code}")
+            with self.subTest(account=label):
+                self.assertEqual(not_redirected, [])
 
 
 class TestProviderSessionAllowed(AdminSessionBoundaryTest):
