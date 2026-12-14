@@ -23,6 +23,7 @@ from django.test import Client, override_settings
 from django.urls import include, path, reverse
 
 from tests.test_views.base_view_test import BaseViewTest
+from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
 from webcaf.webcaf.models import AllowedEmailDomain, UserProfile
 from webcaf.webcaf.views.internal_access import InternalAccessCallbackView
 
@@ -184,6 +185,36 @@ class TestOneLoginCallbackWithAnAdminSession(AdminSessionAtTheCallbackTest):
         self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
         self.assertEqual(self.accounts_with(email), 1)
         self.assertEqual(client.session[BACKEND_SESSION_KEY], "webcaf.auth.OneLoginBackend")
+
+    def test_admin_password_sign_in_does_not_run_the_one_login_backend(self):
+        """
+        A browser can still hold a One Login token from an earlier sign-in attempt. The Admin
+        password sign-in must not act on it: before the fix it could mark the session as
+        "email domain not approved", and the error page then showed the wrong message.
+        """
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = Client()
+
+        with (
+            patch("webcaf.auth.get_client", return_value=Mock()) as get_client,
+            patch("webcaf.auth.has_valid_token", return_value=True),
+            patch(
+                "webcaf.auth.get_userinfo",
+                return_value={
+                    "sub": "test-subject",
+                    "email": "someone@not-allowed.example.org",
+                    "email_verified": True,
+                },
+            ),
+        ):
+            response = client.post(
+                reverse("admin:login"),
+                {"username": staff.username, "password": PASSWORD, "next": reverse("admin:index")},
+            )
+
+        self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
+        get_client.assert_not_called()
+        self.assertNotIn(EMAIL_DOMAIN_REJECTED_SESSION_KEY, client.session)
 
 
 @override_settings(**INTERNAL_ACCESS_SETTINGS)

@@ -148,6 +148,11 @@ class OneLoginBackend(BaseOneLoginBackend):
     logger = logging.getLogger("OneLoginBackend")
 
     def authenticate(self, request: HttpRequest, **credentials):
+        # The One Login callback passes no credentials. A username and password belong to the
+        # Django Admin sign-in, which must not act on a One Login token left in the session.
+        if credentials:
+            return None
+
         client = get_client(request)
         if not has_valid_token(client):
             return None
