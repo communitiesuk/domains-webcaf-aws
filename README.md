@@ -83,6 +83,9 @@ alternatives. Automated BDD tests explicitly use simulators so they do not depen
 - `external`: a generic provider configured through the `OIDC_*` environment variables
 - `none`: build-time tasks that do not need to authenticate a user
 
+Django Admin has its own sign-in. A Django Admin session cannot open protected frontend pages; see
+[Frontend sign-in and Django Admin sign-in](docs/AUTHENTICATION_BOUNDARY.md).
+
 Start the complete containerised application with DEX instead of Internal Access using:
 
 ```shell
