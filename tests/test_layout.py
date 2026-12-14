@@ -436,6 +436,17 @@ class FooterTest(BaseViewTest):
         )
         self.assertNotIn("Data usage policy", footer)
 
+    def test_support_links_sit_under_the_crown_above_the_licence_row(self):
+        # Inside the licence row the crest's height pushes the links away from the crown (CS-848 test feedback).
+        footer = self.footer_of(self.client.get(reverse("index")))
+
+        crown = footer.index("govuk-footer__crown")
+        links = footer.index('<ul class="govuk-footer__inline-list">')
+        licence_row = footer.index('<div class="govuk-footer__meta">')
+        self.assertLess(crown, links)
+        self.assertLess(links, footer.index('<hr class="govuk-footer__section-break">'))
+        self.assertLess(footer.index("</ul>"), licence_row)
+
     def test_footer_is_the_same_signed_in_and_signed_out(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
 
