@@ -114,6 +114,13 @@ Routes on the middleware's exempt list, such as the start page, static files, th
 sign-in and callback addresses, `/logout/` and `/session-expired/`, need no session
 and are not affected.
 
+Those pages are still served to an administration session, but they do not show it as
+signed in. The header tags in `webcaf/webcaf/templatetags/layout_tags.py` treat only a
+session made by an identity provider as signed in to the frontend. So on the start
+page, the help pages, the sign-in error page and the 404 page, an administration
+session sees the signed-out header: no menu, no Sign out button, and no name or
+organisation. The 404 page offers it the start page, not the dashboard.
+
 ### What a member of staff sees
 
 A member of staff who opens a frontend page while signed in to Django Admin is sent to
@@ -205,6 +212,8 @@ frontend until it is added to `APPROVED_FRONTEND_BACKENDS`.
   One test reads every route from the URL configuration and requests each protected
   one with seven HTTP methods from a Django Admin session. A new route that is meant
   to be open without a frontend sign-in has to be added to the lists in that test.
+  Another checks that pages which need no sign-in show an administration session the
+  signed-out header, and a provider session the signed-in one.
 - `tests/test_auth_middleware.py` covers the middleware rule and its two exemptions.
 - `tests/test_admin_session_provider_callback.py` runs the real One Login and
   Internal Access callback views with a Django Admin session, with only the calls to
