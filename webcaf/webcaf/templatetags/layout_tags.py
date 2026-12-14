@@ -2,6 +2,7 @@ from django import template
 from django.conf import settings
 from django.urls import reverse
 
+from webcaf.auth import is_administration_session
 from webcaf.webcaf.utils.navigation import navigation_items_for
 from webcaf.webcaf.utils.session import SessionUtil
 
@@ -22,6 +23,25 @@ def service_name() -> str:
     return SERVICE_NAME
 
 
+def _frontend_user(request):
+    """
+    The person signed in to the frontend, or None.
+
+    A Django Admin session is not a frontend sign-in. Pages that need no sign-in, such as
+    the start page and the error pages, show it the same header as someone signed out.
+    """
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated or is_administration_session(request):
+        return None
+    return user
+
+
+@register.simple_tag(takes_context=True)
+def signed_in_to_frontend(context) -> bool:
+    """Whether the page is being shown to someone signed in to the frontend."""
+    return _frontend_user(context.get("request")) is not None
+
+
 @register.simple_tag(takes_context=True)
 def signed_in_identity(context) -> dict[str, str]:
     """
@@ -30,11 +50,12 @@ def signed_in_identity(context) -> dict[str, str]:
     The organisation comes from the active user profile, the same one the rest
     of the application uses, so a person with profiles in several
     organisations sees the one they have selected. Returns an empty dict when
-    nobody is signed in or the page has no request (the 500 error page).
+    nobody is signed in to the frontend or the page has no request (the 500
+    error page).
     """
     request = context.get("request")
-    user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    user = _frontend_user(request)
+    if user is None:
         return {}
 
     profile = SessionUtil.resolve_current_user_profile(request)
@@ -51,8 +72,7 @@ def navigation_items(context) -> list[dict[str, object]]:
     and whether it is the section being shown.
     """
     request = context.get("request")
-    user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    if _frontend_user(request) is None:
         return []
 
     current_view_name = getattr(getattr(request, "resolver_match", None), "view_name", None)

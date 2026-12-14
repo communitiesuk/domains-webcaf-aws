@@ -241,6 +241,36 @@ class TestEveryProtectedRouteAndMethod(AdminSessionBoundaryTest):
                 self.assertEqual(not_redirected, [])
 
 
+class TestPublicPagesDoNotShowAnAdminSessionAsSignedIn(AdminSessionBoundaryTest):
+    """
+    A Django Admin session is not a frontend sign-in, so pages that need no sign-in show it the
+    signed-out header: no menu, no Sign out button and no name or organisation.
+    """
+
+    PUBLIC_PAGES = ["/", "/public/help/", "/authentication-error/", "/no-such-page/"]
+    SIGNED_IN_MARKERS = ["govuk-service-navigation__list", "webcaf-signed-in-as", "Sign out", "Go to your dashboard"]
+
+    def test_admin_session_with_a_profile_sees_the_signed_out_header(self):
+        self.give_lead_profile(self.staff_user)
+        client = self.admin_sign_in(self.staff_user)
+
+        for page in self.PUBLIC_PAGES:
+            html = client.get(page).content.decode()
+            for marker in [*self.SIGNED_IN_MARKERS, self.staff_user.email, self.test_organisation.name]:
+                with self.subTest(page=page, marker=marker):
+                    self.assertNotIn(marker, html)
+
+    def test_provider_session_still_sees_the_signed_in_header(self):
+        user = self.org_map[self.test_organisation.name]["users"]["organisation_lead"]
+        client = self.provider_sign_in(user)
+
+        for page in self.PUBLIC_PAGES:
+            html = client.get(page).content.decode()
+            for marker in ["govuk-service-navigation__list", "webcaf-signed-in-as", "Sign out"]:
+                with self.subTest(page=page, marker=marker):
+                    self.assertIn(marker, html)
+
+
 class TestProviderSessionAllowed(AdminSessionBoundaryTest):
     """AC6: users authenticated through an approved identity provider can access authorised functionality."""
 
