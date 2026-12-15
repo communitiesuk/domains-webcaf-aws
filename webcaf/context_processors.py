@@ -1,5 +1,9 @@
+import math
 import os
 
+from django.conf import settings
+
+from webcaf.session import seconds_remaining
 from webcaf.webcaf.utils.cookies import get_analytics_preference, get_google_analytics_config
 
 
@@ -37,3 +41,24 @@ def variable_page_content(request):
     )
 
     return context
+
+
+def session_timeout(request):
+    """
+    What a main-service page needs to warn a signed-in person before the inactivity
+    timeout. Empty for signed-out people and for staff, who use Django Admin.
+    """
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated or user.is_staff:
+        return {}
+    warning = settings.USER_IDLE_WARNING
+    return {
+        "SESSION_TIMEOUT": {
+            "remaining_seconds": max(0, math.floor(seconds_remaining(request))),
+            "warning_seconds": warning,
+            # Activity in the browser is reported at most this often.
+            "renew_interval_seconds": max(1, min(60, warning // 4)),
+            # Without JavaScript the page reloads just after the timeout, and the server signs the person out.
+            "reload_seconds": math.ceil(settings.USER_IDLE_TIMEOUT) + 2,
+        }
+    }

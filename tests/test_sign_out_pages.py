@@ -226,7 +226,7 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
         self.assertContains(response, "You have been signed out")
         self.assertNotIn("_auth_user_id", self.client.session)
 
-    @override_settings(USER_IDLE_TIMEOUT=0.2)
+    @override_settings(ADMIN_IDLE_TIMEOUT=0.2)
     def test_staff_return_through_django_admin(self):
         staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
         self.client.force_login(staff)
@@ -244,6 +244,7 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
     OIDC_OP_LOGOUT_ENDPOINT="https://example.test/sign-out",
     OIDC_RP_CLIENT_ID="internal-access-client",
     USER_IDLE_TIMEOUT=0.2,
+    ADMIN_IDLE_TIMEOUT=0.2,
 )
 class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
     """AC2: automatic sign-out also ends the Internal Access session, so the next sign-in is fresh."""

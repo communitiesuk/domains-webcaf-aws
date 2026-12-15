@@ -1,16 +1,16 @@
 """
-Django middleware to automatically log out users after a period of inactivity.
+Inactivity timeout for signed-in sessions. The server decides; the browser only reports.
 
-This middleware checks if a user is authenticated and verified. If they are,
-it tracks their last activity time stored in the session. If the time since
-their last activity exceeds the `USER_IDLE_TIMEOUT` setting, the user is
-redirected to an "expire-session" URL, effectively logging them out.
+The session stores the time of the last recognised activity. A session is expired once
+it has been idle for the timeout: `USER_IDLE_TIMEOUT` for the main service,
+`ADMIN_IDLE_TIMEOUT` for Django Admin staff, whose sessions are handled separately.
 
-Key behaviors:
-- Only applies to users who pass the `is_verified()` check.
-- Resets the `last_activity` timestamp in the session on each request.
-- Excludes the session expiration URL (`session-expired`) and the logout
-  URL (`expire-session`) from the timeout logic to prevent redirect loops.
+Key behaviours:
+- A request for a page or a form is recognised activity and restarts the timeout.
+- `session-status` only reads the session, so a browser can ask how long is left
+  without extending it. `session-renew` restarts the timeout itself, after the CSRF check.
+- An expired session is never restarted. Every request made with it is refused and
+  sent to `session-expired`, which ends it.
 - Applies to every page, including the start page (`/`), so someone who
   returns after the timeout always sees the automatic sign-out page.
 """
@@ -25,22 +25,39 @@ from django.urls import reverse
 # Get an instance of the logger
 logger = logging.getLogger(__name__)
 
+LAST_ACTIVITY_SESSION_KEY = "last_activity"
+
+
+def idle_timeout(request):
+    """The inactivity timeout, in seconds, that applies to the signed-in person."""
+    return settings.ADMIN_IDLE_TIMEOUT if request.user.is_staff else settings.USER_IDLE_TIMEOUT
+
+
+def seconds_remaining(request):
+    """Seconds until the session expires. Zero or less means it has expired."""
+    timeout = idle_timeout(request)
+    last_activity = request.session.get(LAST_ACTIVITY_SESSION_KEY)
+    if not last_activity:
+        return timeout
+    return timeout - (time.time() - last_activity)
+
 
 def session_has_timed_out(request):
-    """True when the session has been idle for longer than USER_IDLE_TIMEOUT."""
-    last_activity = request.session.get("last_activity")
-    if not last_activity:
-        return False
-    return (time.time() - last_activity) > settings.USER_IDLE_TIMEOUT
+    """True when the session has been idle for the timeout or longer."""
+    return seconds_remaining(request) <= 0
+
+
+def record_activity(request):
+    """Restart the timeout. Only call this for a session that has not timed out."""
+    request.session[LAST_ACTIVITY_SESSION_KEY] = time.time()
 
 
 class CafSessionTimeoutMiddleware:
     """
-    Implements session timeout logic based on user inactivity.
+    Refuses requests made with an expired session and records activity on the rest.
 
-    Checks the time since the user's last activity against the
-    `USER_IDLE_TIMEOUT` setting. If the user is verified and has been
-    idle for too long, they are redirected to the session expiration page.
+    If the signed-in person has been idle for the timeout, they are redirected to
+    the session expiration page. Otherwise the request restarts the timeout.
     """
 
     def __init__(self, get_response):
@@ -62,21 +79,20 @@ class CafSessionTimeoutMiddleware:
         Returns:
             The HttpResponse object.
         """
-        # Check if the user is authenticated and verified
         if request.user.is_authenticated:
-            session_expired_url = reverse("session-expired")
+            # The expiry page ends the session. The status and renew views answer for
+            # themselves, and neither is activity just by being requested.
+            handled_by_view = (reverse("session-expired"), reverse("session-status"), reverse("session-renew"))
 
-            # Avoid processing timeout logic on the expiry/logout pages
-            if request.path not in [session_expired_url]:
+            if request.path not in handled_by_view:
                 if session_has_timed_out(request):
                     # The session expiration page ends the session and tells the person.
                     logger.info("User %s timed out. Redirecting to session-expired.", request.user.pk)
                     return redirect("session-expired")
 
-                # Update the last activity time for the current request
                 # Use debug level for this as it's frequent
                 logger.debug("Updating last_activity for user %s.", request.user.pk)
-                request.session["last_activity"] = time.time()
+                record_activity(request)
 
         # Continue processing the request
         response = self.get_response(request)

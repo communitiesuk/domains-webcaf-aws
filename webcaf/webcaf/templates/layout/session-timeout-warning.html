@@ -1,0 +1,26 @@
+{% load static %}
+{% if SESSION_TIMEOUT %}
+    {# Wording and layout are provisional until the approved inactivity warning design is added (CS-867 AC4). #}
+    <dialog class="webcaf-timeout-warning"
+            id="session-timeout-warning"
+            aria-labelledby="session-timeout-warning-heading"
+            data-remaining-seconds="{{ SESSION_TIMEOUT.remaining_seconds }}"
+            data-warning-seconds="{{ SESSION_TIMEOUT.warning_seconds }}"
+            data-renew-interval-seconds="{{ SESSION_TIMEOUT.renew_interval_seconds }}"
+            data-status-url="{% url 'session-status' %}"
+            data-renew-url="{% url 'session-renew' %}"
+            data-expired-url="{% url 'session-expired' %}"
+            data-signed-out-url="{% url 'signed-out' %}"
+            data-csrf-token="{{ csrf_token }}">
+        <h2 class="govuk-heading-m" id="session-timeout-warning-heading">You are about to be signed out</h2>
+        <p class="govuk-body" aria-hidden="true">
+            To protect your council's information, we will sign you out in
+            <strong data-countdown>2 minutes</strong>.
+        </p>
+        <p class="govuk-visually-hidden" role="status" aria-live="polite" data-countdown-announcement></p>
+        <button type="button" class="govuk-button govuk-!-margin-bottom-0" data-module="govuk-button" data-continue>
+            Continue
+        </button>
+    </dialog>
+    <script nonce="{{ request.csp_nonce }}" src="{% static 'webcaf/js/session-timeout.js' %}" defer></script>
+{% endif %}

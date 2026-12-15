@@ -450,3 +450,16 @@ main {
 .govuk-footer__copyright-logo:focus {
     color: #0b0c0c;
 }
+
+/* Inactivity warning (CS-867). Provisional until the approved design is added. */
+.webcaf-timeout-warning {
+    border: 5px solid #0b0c0c;
+    box-sizing: border-box;
+    max-width: 500px;
+    padding: 30px;
+    width: calc(100% - 30px);
+}
+
+.webcaf-timeout-warning::backdrop {
+    background: rgba(11, 12, 12, 0.8);
+}

@@ -259,6 +259,9 @@ class LoginRequiredMiddleware:
             "/media",
             "/public/",
             "/session-expired/",
+            # These answer for themselves, so a browser script is told the session has ended.
+            "/session/status/",
+            "/session/renew/",
             "/signed-out/",
             "/authentication-error/",
             "/logout/",
