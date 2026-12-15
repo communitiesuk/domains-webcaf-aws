@@ -6,7 +6,9 @@ sign-in. It is still signed in to Django Admin when the provider sends the brows
 to the callback. These tests run the real callback views, with only the calls to the
 provider replaced, and check that:
 
-- the Admin session does not cause a new frontend account to be made;
+- the Django Admin account's own email does not get a second, frontend account;
+- a separate identity with an approved email can complete its first frontend sign-in;
+- a failed sign-in leaves the Admin session signed in to Django Admin;
 - a sign-in that resolves no frontend user ends on the error page and is not sent round
   to sign in again;
 - signing in as an existing frontend account, and a first sign-in with no Admin session,
@@ -186,6 +188,49 @@ class TestOneLoginCallbackWithAnAdminSession(AdminSessionAtTheCallbackTest):
         self.assertEqual(self.accounts_with(email), 1)
         self.assertEqual(client.session[BACKEND_SESSION_KEY], "webcaf.auth.OneLoginBackend")
 
+    def test_admin_session_can_complete_a_first_sign_in_with_a_separate_identity(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+        email = f"new.person@{ALLOWED_DOMAIN}"
+
+        response = self.one_login_returns(client, email)
+
+        self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
+        new_user = User.objects.get(email=email)
+        self.assertFalse(new_user.is_staff)
+        self.assertEqual(client.session[SESSION_KEY], str(new_user.pk))
+        self.assertEqual(client.session[BACKEND_SESSION_KEY], "webcaf.auth.OneLoginBackend")
+        # The staff account is untouched and the browser is no longer signed in to Django Admin.
+        self.assertEqual(self.accounts_with(staff.email), 1)
+        self.assertRedirects(
+            client.get(reverse("admin:index")),
+            f"{reverse('admin:login')}?next={reverse('admin:index')}",
+            fetch_redirect_response=False,
+        )
+
+    def test_separate_identity_with_an_email_that_is_not_allowed_is_refused(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+        email = "someone@not-allowed.example.org"
+
+        response = self.one_login_returns(client, email)
+
+        self.assertRedirects(response, reverse("authentication-error"), fetch_redirect_response=False)
+        self.assertEqual(self.accounts_with(email), 0)
+        self.assertTrue(client.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY])
+        self.assertEqual(client.session[SESSION_KEY], str(staff.pk))
+        self.assertEqual(client.get(reverse("admin:index")).status_code, 200)
+
+    def test_own_email_in_another_letter_case_does_not_get_a_second_account(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+
+        response = self.one_login_returns(client, staff.email.upper())
+
+        self.assertRedirects(response, reverse("authentication-error"), fetch_redirect_response=False)
+        self.assertEqual(self.accounts_with(staff.email), 1)
+        self.assertNotIn(EMAIL_DOMAIN_REJECTED_SESSION_KEY, client.session)
+
     def test_admin_password_sign_in_does_not_run_the_one_login_backend(self):
         """
         A browser can still hold a One Login token from an earlier sign-in attempt. The Admin
@@ -247,6 +292,16 @@ class TestInternalAccessCallbackWithAnAdminSession(AdminSessionAtTheCallbackTest
 
         self.assertRedirects(response, reverse("authentication-error"), fetch_redirect_response=False)
         self.assertEqual(self.accounts_with(staff.email), 1)
+
+    def test_admin_session_is_kept_and_still_cannot_open_the_frontend(self):
+        """Before this change a failed Internal Access sign-in also signed the browser out of Django Admin."""
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+
+        self.internal_access_returns(client, staff.email)
+
+        self.assertEqual(client.session[SESSION_KEY], str(staff.pk))
+        self.assertEqual(client.get(reverse("admin:index")).status_code, 200)
         self.assertRedirects(
             client.get(reverse("my-account")), reverse("oidc_authentication_init"), fetch_redirect_response=False
         )
@@ -271,3 +326,46 @@ class TestInternalAccessCallbackWithAnAdminSession(AdminSessionAtTheCallbackTest
         self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
         self.assertEqual(self.accounts_with(email), 1)
         self.assertEqual(client.session[BACKEND_SESSION_KEY], "webcaf.auth.OIDCBackend")
+
+    def test_admin_session_can_complete_a_first_sign_in_with_a_separate_identity(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+        email = f"new.person@{ALLOWED_DOMAIN}"
+
+        response = self.internal_access_returns(client, email)
+
+        self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
+        new_user = User.objects.get(email=email)
+        self.assertFalse(new_user.is_staff)
+        self.assertEqual(client.session[SESSION_KEY], str(new_user.pk))
+        self.assertEqual(client.session[BACKEND_SESSION_KEY], "webcaf.auth.OIDCBackend")
+        # The staff account is untouched and the browser is no longer signed in to Django Admin.
+        self.assertEqual(self.accounts_with(staff.email), 1)
+        self.assertRedirects(
+            client.get(reverse("admin:index")),
+            f"{reverse('admin:login')}?next={reverse('admin:index')}",
+            fetch_redirect_response=False,
+        )
+
+    def test_separate_identity_with_an_email_that_is_not_allowed_is_refused(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+        email = "someone@not-allowed.example.org"
+
+        response = self.internal_access_returns(client, email)
+
+        self.assertRedirects(response, reverse("authentication-error"), fetch_redirect_response=False)
+        self.assertEqual(self.accounts_with(email), 0)
+        self.assertTrue(client.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY])
+        self.assertEqual(client.session[SESSION_KEY], str(staff.pk))
+        self.assertEqual(client.get(reverse("admin:index")).status_code, 200)
+
+    def test_own_email_in_another_letter_case_does_not_get_a_second_account(self):
+        staff = self.staff_with_a_profile("cs510-staff", f"cs510-staff@{ALLOWED_DOMAIN}")
+        client = self.admin_sign_in(staff)
+
+        response = self.internal_access_returns(client, staff.email.upper())
+
+        self.assertRedirects(response, reverse("authentication-error"), fetch_redirect_response=False)
+        self.assertEqual(self.accounts_with(staff.email), 1)
+        self.assertNotIn(EMAIL_DOMAIN_REJECTED_SESSION_KEY, client.session)

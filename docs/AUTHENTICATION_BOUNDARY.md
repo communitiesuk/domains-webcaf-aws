@@ -138,19 +138,18 @@ returns:
 - **A non-staff account has that email.** They are signed in to the frontend as that
   account. Django replaces the session, so the browser now holds the frontend
   account's session and not the Django Admin one.
-- **No non-staff account has that email**, for example because it is the email of
-  their staff account. No account is made and they see the sign-in error page
-  (`/authentication-error/`). A Django Admin session never causes a frontend account
-  to be made (`is_administration_session` in `webcaf/auth.py`).
+- **It is the email of the staff account they are signed in to Django Admin with.**
+  No account is made and they see the sign-in error page (`/authentication-error/`).
+  Following the redirect from Django Admin does not give the staff account a second,
+  frontend account (`is_administration_session_for` in `webcaf/auth.py`).
+- **It is a separate email that no account has yet.** This is a first frontend
+  sign-in, and it is treated as one: if the email domain is allowed, a non-staff
+  account is made and they are signed in to the frontend as that account, which
+  replaces the Django Admin session. If the domain is not allowed, no account is made
+  and they see the sign-in error page.
 
-After the error page the two providers differ:
-
-- In One Login mode the Django Admin session is kept. They can go back to `/admin/`
-  and carry on.
-- In Internal Access mode a failed sign-in clears the whole session
-  (`InternalAccessCallbackView.login_failure`), so they are signed out of Django
-  Admin as well. This is read from the code and was seen in review; no test in the
-  repository asserts it.
+A sign-in that ends on the error page leaves the Django Admin session as it was, in
+both provider modes. They can go back to `/admin/` and carry on.
 
 A first sign-in with no Django Admin session is unchanged by CS-510: the provider
 backends still make a non-staff account for an allowed email domain that has none.
@@ -217,6 +216,7 @@ frontend until it is added to `APPROVED_FRONTEND_BACKENDS`.
 - `tests/test_auth_middleware.py` covers the middleware rule and its two exemptions.
 - `tests/test_admin_session_provider_callback.py` runs the real One Login and
   Internal Access callback views with a Django Admin session, with only the calls to
-  the provider replaced. It checks that no second account is made, that a sign-in
-  which resolves no frontend user ends on the error page, and that signing in as an
-  existing frontend account still works.
+  the provider replaced. It checks that the staff account's own email gets no second
+  account, that a separate identity with an allowed email can complete its first
+  sign-in, that a failed sign-in ends on the error page and keeps the Django Admin
+  session, and that signing in as an existing frontend account still works.

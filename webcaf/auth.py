@@ -41,6 +41,19 @@ def is_administration_session(request) -> bool:
     return isinstance(backend, str) and backend not in APPROVED_FRONTEND_BACKENDS
 
 
+def is_administration_session_for(request, email) -> bool:
+    """
+    Say whether the provider returned the email of the account signed in to Django Admin.
+
+    A provider sign-in made during a Django Admin session may create a frontend account for a
+    separate identity. It must not create a second account for the Django Admin account itself.
+    """
+    if not email or not is_administration_session(request):
+        return False
+    admin_email = getattr(getattr(request, "user", None), "email", None)
+    return isinstance(admin_email, str) and admin_email.lower() == email.lower()
+
+
 class OIDCBackend(OIDCAuthenticationBackend):
     """
     Custom OIDC authentication backend for creating and updating local user representations.
@@ -80,9 +93,10 @@ class OIDCBackend(OIDCAuthenticationBackend):
             }
         """
         user_email = claims.get("email")
-        # Following the sign-in redirect from Django Admin must not make a frontend account.
-        if is_administration_session(getattr(self, "request", None)):
-            self.logger.warning("Rejected automatic OIDC user creation during a Django Admin session")
+        # Following the sign-in redirect from Django Admin must not make a second account for
+        # the Django Admin account. A separate identity goes on to the checks below.
+        if is_administration_session_for(getattr(self, "request", None), user_email):
+            self.logger.warning("Rejected automatic OIDC user creation for the Django Admin account's own email")
             return None
 
         if not AllowedEmailDomain.allows_email(user_email):
@@ -182,9 +196,10 @@ class OneLoginBackend(BaseOneLoginBackend):
         if matching_users:
             return matching_users[0]
 
-        # Following the sign-in redirect from Django Admin must not make a frontend account.
-        if is_administration_session(request):
-            self.logger.warning("Rejected automatic One Login user creation during a Django Admin session")
+        # Following the sign-in redirect from Django Admin must not make a second account for
+        # the Django Admin account. A separate identity goes on to the checks below.
+        if is_administration_session_for(request, email):
+            self.logger.warning("Rejected automatic One Login user creation for the Django Admin account's own email")
             return None
 
         if not AllowedEmailDomain.allows_email(email):
