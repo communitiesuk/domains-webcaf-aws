@@ -165,6 +165,22 @@ class FeedbackValidationTest(FeedbackTestCase):
                 self.assert_field_error(response, "id_feedback", "Feedback must be 255 characters or less")
                 self.assertEqual(Feedback.objects.count(), 0)
 
+    def test_limit_counts_an_emoji_as_two_characters_like_the_page_does(self):
+        # The character count on the page counts as JavaScript does, where this emoji is two.
+        response = self.post(feedback="\U0001f600" * 128)
+
+        self.assert_field_error(response, "id_feedback", "Feedback must be 255 characters or less")
+        self.assertEqual(Feedback.objects.count(), 0)
+
+    def test_limit_of_255_on_the_page_is_accepted_when_the_text_holds_emoji(self):
+        # 127 emoji and one letter: 255 on the page, 128 characters stored.
+        text = "\U0001f600" * 127 + "a"
+
+        response = self.post(feedback=text)
+
+        self.assertRedirects(response, SENT_URL)
+        self.assertEqual(Feedback.objects.get().text, text)
+
     def test_limit_allows_spaces_at_the_ends_within_255_and_stores_the_text_without_them(self):
         response = self.post(feedback="  " + "a" * 252 + " ")
 

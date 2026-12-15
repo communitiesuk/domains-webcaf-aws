@@ -31,8 +31,9 @@ class FeedbackForm(forms.Form):
         # on the page counts it as one, so count it as one here as well.
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         # The limit applies to what the character count counted, which includes
-        # spaces at the ends and characters that cannot be shown.
-        length_on_the_page = len(text)
+        # spaces at the ends and characters that cannot be shown. The page counts
+        # as JavaScript does, in UTF-16 units, so an emoji can count as two.
+        length_on_the_page = len(text.encode("utf-16-le", "surrogatepass")) // 2
         # Drop control characters that cannot be shown, keeping line breaks and tabs.
         text = "".join(char for char in text if char in "\n\t" or unicodedata.category(char) != "Cc").strip()
         if not text:
