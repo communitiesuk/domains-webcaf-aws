@@ -467,8 +467,8 @@ ALLOW_LOGOUT_GET_METHOD = True
 LOGIN_REDIRECT_URL = "/my-account/"
 LOGIN_REDIRECT_URL_FAILURE = "/authentication-error/"
 
-# Remember both acceptance and rejection across browser sessions for one year.
-COOKIE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 365
+# Remember both acceptance and rejection across browser sessions for up to 24 months.
+COOKIE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 730
 
 # This is safe only while the application is reachable through a trusted proxy
 # that controls X-Forwarded-Proto. See docs/GOV_UK_ONE_LOGIN.md.
@@ -553,6 +553,17 @@ SEND_ASSESSMENT_COMPLETION_EMAILS = ENVIRONMENT in ["staging", "prod"]
 # Both must be switched on before public beta (see docs/FOOTER_LINKS.md).
 FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMENT_ENABLED", default=False)
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
+
+# Get help page links. The guidance and webinar addresses are still to be
+# confirmed, and the feedback form is not built yet, so each one can be
+# changed per environment without a code change. A variable that is set but
+# empty counts as not set: an empty address would open the Get help page again.
+GET_HELP_GUIDANCE_URL = (
+    env.str("GET_HELP_GUIDANCE_URL", default="")
+    or "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/"
+)
+GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="") or "https://www.localdigital.gov.uk/"
+GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="") or "#"
 
 # The CAF framework a new assessment starts on. WebCAF supports both
 # CAF 3.2 and CAF 4.0; this is the default, not the version of WebCAF.
