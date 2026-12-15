@@ -8,12 +8,14 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from webcaf.logging_filters import ExcludeFeedbackQueriesFilter
+from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
 from webcaf.sentry_scrubbing import scrub_feedback_event
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, NotifyFailure, NotifyFailureCategory
@@ -24,6 +26,7 @@ SEND = "webcaf.webcaf.views.feedback.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
 BACK_URL = "/public/feedback/back/"
 SYSTEMS_PAGE = "webcaf.webcaf.views.system.ViewSystemsView.get_context_data"
+HELP_PAGE = "webcaf.webcaf.views.general.GetHelpView.get_context_data"
 TEXT = "The save button is hard to find."
 EMAIL = "person@example.gov.uk"
 notify_on = override_settings(
@@ -385,6 +388,27 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
 
             # Opening the same page again shows what the service normally shows.
             self.assertEqual(self.client.get("/view-systems/").status_code, 403)
+
+    def test_back_fallback_is_not_used_after_the_page_has_opened_once(self):
+        self.sign_in()
+
+        self.send_and_go_back("http://testserver/public/help/")
+        self.assertEqual(self.client.get("/public/help/").status_code, 200)
+
+        # The return visit is over, so the same page failing later is shown as it is.
+        for error, status in [(Http404("gone"), 404), (PermissionDenied(), 403)]:
+            with self.subTest(status=status), self.assertLogs("django.request", level="WARNING"):
+                with patch(HELP_PAGE, side_effect=error):
+                    self.assertEqual(self.client.get("/public/help/").status_code, status)
+
+    def test_back_fallback_is_not_kept_in_the_session_after_the_return_visit(self):
+        self.sign_in()
+
+        self.send_and_go_back("http://testserver/public/help/")
+        self.assertIn(FEEDBACK_RETURNING_SESSION_KEY, self.client.session)
+        self.client.get("/public/help/")
+
+        self.assertNotIn(FEEDBACK_RETURNING_SESSION_KEY, self.client.session)
 
     def test_back_fallback_leaves_other_pages_alone(self):
         self.sign_in()

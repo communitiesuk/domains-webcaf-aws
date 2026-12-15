@@ -234,6 +234,9 @@ class FeedbackReturnFallbackMiddleware:
     It acts only on a "not found" or "forbidden" response, and only for the one
     visit that the feedback confirmation page marked in the session. Every other
     response passes through untouched.
+
+    The mark is removed by the first request for that page, whatever the page
+    answers, so a later visit to the same page is never redirected.
     """
 
     def __init__(self, get_response):
@@ -241,12 +244,14 @@ class FeedbackReturnFallbackMiddleware:
 
     def __call__(self, request):
         response = self.get_response(request)
-        if response.status_code not in (403, 404) or not hasattr(request, "session"):
+        if not hasattr(request, "session"):
             return response
         returning = request.session.get(FEEDBACK_RETURNING_SESSION_KEY)
         if not isinstance(returning, dict) or returning.get("page") != request.get_full_path():
             return response
         del request.session[FEEDBACK_RETURNING_SESSION_KEY]
+        if response.status_code not in (403, 404):
+            return response
         if time.time() - returning.get("at", 0) > FEEDBACK_RETURNING_SECONDS:
             return response
         return redirect("my-account" if request.user.is_authenticated else "index")
