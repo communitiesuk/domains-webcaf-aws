@@ -362,9 +362,6 @@ class SignedInLayoutTest(BaseViewTest):
         self.assertNotContains(response, "&middot;")
 
 
-ALL_FOOTER_LINKS_ON = {"FOOTER_ACCESSIBILITY_STATEMENT_ENABLED": True, "FOOTER_PRIVACY_NOTICE_ENABLED": True}
-
-
 class FooterTest(BaseViewTest):
     def footer_of(self, response):
         html = response.content.decode()
@@ -373,26 +370,19 @@ class FooterTest(BaseViewTest):
     def footer_links(self, response):
         return [(link["label"], link["url"]) for link in response.context["links"]]
 
-    def test_only_get_help_and_cookies_show_by_default(self):
+    def test_default_footer_shows_get_help_cookies_and_privacy_notice(self):
         response = self.client.get(reverse("index"))
         footer = self.footer_of(response)
 
-        self.assertEqual(self.footer_links(response), [("Get help", reverse("help")), ("Cookies", reverse("cookies"))])
-        self.assertEqual(footer.count("govuk-footer__inline-list-item"), 2)
+        self.assertEqual(
+            self.footer_links(response),
+            [("Get help", reverse("help")), ("Cookies", reverse("cookies")), ("Privacy notice", reverse("privacy"))],
+        )
+        self.assertEqual(footer.count("govuk-footer__inline-list-item"), 3)
         self.assertNotIn("Accessibility statement", footer)
-        self.assertNotIn("Privacy notice", footer)
 
-    def test_each_flag_switches_on_its_own_link(self):
+    def test_all_four_links_show_in_order_when_accessibility_statement_is_enabled(self):
         with self.settings(FOOTER_ACCESSIBILITY_STATEMENT_ENABLED=True):
-            labels = [label for label, _ in self.footer_links(self.client.get(reverse("index")))]
-            self.assertEqual(labels, ["Get help", "Cookies", "Accessibility statement"])
-
-        with self.settings(FOOTER_PRIVACY_NOTICE_ENABLED=True):
-            labels = [label for label, _ in self.footer_links(self.client.get(reverse("index")))]
-            self.assertEqual(labels, ["Get help", "Cookies", "Privacy notice"])
-
-    def test_all_four_links_show_in_order_when_both_flags_are_on(self):
-        with self.settings(**ALL_FOOTER_LINKS_ON):
             response = self.client.get(reverse("index"))
 
         self.assertEqual(
@@ -451,8 +441,8 @@ class FooterTest(BaseViewTest):
     def test_footer_is_the_same_signed_in_and_signed_out(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
 
-        for flags in [{}, ALL_FOOTER_LINKS_ON]:
-            with self.subTest(flags=flags), self.settings(**flags):
+        for enabled in [False, True]:
+            with self.subTest(enabled=enabled), self.settings(FOOTER_ACCESSIBILITY_STATEMENT_ENABLED=enabled):
                 signed_out = self.footer_of(self.client.get(reverse("index")))
                 signed_in = self.footer_of(client.get(reverse("my-account")))
 
@@ -465,7 +455,7 @@ class FooterTest(BaseViewTest):
         self.assertIn("Cookies", html)
 
     def test_footer_pages_open(self):
-        with self.settings(**ALL_FOOTER_LINKS_ON):
+        with self.settings(FOOTER_ACCESSIBILITY_STATEMENT_ENABLED=True, FOOTER_PRIVACY_NOTICE_ENABLED=True):
             for url_name in ["help", "cookies", "accessibility", "privacy"]:
                 with self.subTest(page=url_name):
                     self.assertEqual(self.client.get(reverse(url_name)).status_code, 200)
@@ -488,6 +478,46 @@ class FooterTest(BaseViewTest):
                     )
                     response = browser.get(
                         statement_url,
+                        secure=True,
+                        headers={"referer": previous.wsgi_request.build_absolute_uri()},
+                    )
+                    self.assertContains(
+                        response, f'<a class="govuk-back-link" href="{escape(origin)}">Back</a>', html=True
+                    )
+
+    def test_privacy_footer_link_is_present_in_both_flag_states(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        pages = [(self.client, reverse("index")), (client, reverse("my-account"))]
+        privacy_url = reverse("privacy")
+        for enabled in [False, True]:
+            with self.settings(FOOTER_PRIVACY_NOTICE_ENABLED=enabled):
+                for browser, url in pages:
+                    with self.subTest(enabled=enabled, url=url):
+                        response = browser.get(url)
+                        self.assertContains(
+                            response,
+                            f'<a class="govuk-footer__link" href="{privacy_url}">Privacy notice</a>',
+                            html=True,
+                        )
+
+    def test_privacy_footer_link_and_back_work_signed_in_and_signed_out(self):
+        client, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        privacy_url = reverse("privacy")
+        origins = [
+            (self.client, reverse("help")),
+            (client, f"{reverse('view-draft-assessments')}?page=1&source=dashboard"),
+        ]
+        with self.settings(FOOTER_PRIVACY_NOTICE_ENABLED=True):
+            for browser, origin in origins:
+                with self.subTest(origin=origin):
+                    previous = browser.get(origin, secure=True)
+                    self.assertEqual(previous.status_code, 200)
+                    self.assertInHTML(
+                        f'<a class="govuk-footer__link" href="{privacy_url}">Privacy notice</a>',
+                        self.footer_of(previous),
+                    )
+                    response = browser.get(
+                        privacy_url,
                         secure=True,
                         headers={"referer": previous.wsgi_request.build_absolute_uri()},
                     )

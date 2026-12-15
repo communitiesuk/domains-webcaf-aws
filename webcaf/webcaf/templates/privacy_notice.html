@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Privacy notice {{ block.super }}{% endblock %}
+
+{% block beforeContent %}
+    <a class="govuk-back-link" href="{{ back_url }}">Back</a>
+{% endblock %}
+
+{% block content %}
+    <div class="govuk-grid-row">
+        <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-xl">Privacy notice</h1>
+            <p class="govuk-body"><strong>Draft for review.</strong> The wording has not been approved for publication.</p>
+
+            <h2 class="govuk-heading-m">Who we are</h2>
+            <p class="govuk-body">The Ministry of Housing, Communities and Local Government (MHCLG) runs this service.</p>
+            <p class="govuk-body">To confirm: wording about MHCLG’s role as data controller.</p>
+
+            <h2 class="govuk-heading-m">What data we collect</h2>
+            <p class="govuk-body">The draft list of data includes:</p>
+            <ul class="govuk-list govuk-list--bullet">
+                <li>your name, job title and work email address</li>
+                <li>your council’s details, essential services, critical systems and CAF assessment answers</li>
+                <li>records of who did what and when</li>
+            </ul>
+
+            <h2 class="govuk-heading-m">Why we collect your data</h2>
+            <p class="govuk-body">We collect data to run and assure the quality of CAF assessments for local government.</p>
+            <p class="govuk-body">To confirm: the lawful basis for processing.</p>
+
+            <h2 class="govuk-heading-m">What we do with your data</h2>
+            <p class="govuk-body">The data may be shared with:</p>
+            <ul class="govuk-list govuk-list--bullet">
+                <li>your assigned independent assurer</li>
+                <li>MHCLG staff who oversee the CAF</li>
+            </ul>
+            <p class="govuk-body">To confirm: any other processors.</p>
+
+            <h2 class="govuk-heading-m">How long we keep your data</h2>
+            <p class="govuk-body">To confirm: how long we keep each type of data.</p>
+
+            <h2 class="govuk-heading-m">Your rights</h2>
+            <p class="govuk-body">To confirm: your data protection rights and how to complain to the Information Commissioner’s Office.</p>
+
+            <h2 class="govuk-heading-m">Contact us</h2>
+            <p class="govuk-body">To confirm: contact details for the MHCLG Data Protection Officer.</p>
+        </div>
+    </div>
+{% endblock %}
