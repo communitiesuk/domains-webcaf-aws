@@ -3,10 +3,14 @@
 The footer is the same on every page, signed in or signed out. It always shows **Get help**, **Cookies**, and
 **Privacy notice**.
 
-Set `FOOTER_ACCESSIBILITY_STATEMENT_ENABLED` to `True` to show the **Accessibility statement** link. Leave it unset or
-set it to `False` to hide the link. The statement page remains at its address. Enable this link before public beta.
-
 The links and their order are listed once, in `FOOTER_LINKS` in `webcaf/webcaf/templatetags/layout_tags.py`.
+
+## Accessibility statement
+
+With `FOOTER_ACCESSIBILITY_STATEMENT_ENABLED` unset or `False`, `/public/accessibility/` serves the existing
+statement and the footer link is hidden. Set it to `True` to serve the new statement at the same URL and show the
+footer link. Keep the setting off in public deployments until [CS-930](https://mhclgdigital.atlassian.net/browse/CS-930)
+publishes the approved statement. Enable the link before public beta.
 
 ## Privacy notice
 

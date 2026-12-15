@@ -49,6 +49,7 @@ from webcaf.webcaf.views import (
     ViewDraftAssessmentsView,
     ViewSubmittedAssessmentsView,
 )
+from webcaf.webcaf.views.accessibility import AccessibilityStatementView
 from webcaf.webcaf.views.assessor.review import (
     DownloadExcelReport,
     DownloadReport,
@@ -210,7 +211,7 @@ urlpatterns = [
     path("public/cookies/", CookieSettingsView.as_view(), name="cookies"),
     path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
     path("public/help/", GetHelpView.as_view(), name="help"),
-    path("public/accessibility/", TemplateView.as_view(template_name="accessibility.html"), name="accessibility"),
+    path("public/accessibility/", AccessibilityStatementView.as_view(), name="accessibility"),
     path(
         "robots.txt",
         TemplateView.as_view(template_name="robots.txt", content_type="text/plain"),
