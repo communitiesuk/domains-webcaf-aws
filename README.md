@@ -83,6 +83,9 @@ alternatives. Automated BDD tests explicitly use simulators so they do not depen
 - `external`: a generic provider configured through the `OIDC_*` environment variables
 - `none`: build-time tasks that do not need to authenticate a user
 
+Django Admin has its own sign-in. A Django Admin session cannot open protected frontend pages; see
+[Frontend sign-in and Django Admin sign-in](docs/AUTHENTICATION_BOUNDARY.md).
+
 Start the complete containerised application with DEX instead of Internal Access using:
 
 ```shell
@@ -252,6 +255,29 @@ Targeted Improvement Plan views use `BaseTipMixin` in `webcaf/webcaf/tip/util.py
 `cyber_advisor`, `organisation_lead`, and `organisation_user`; `cyber_advisor` is read-only by default. Submitted plans
 are read-only for everyone. The model restricts approval and rejection to Django staff users. In Django admin, either
 the `can_approve_tip` or `can_reject_tip` permission currently grants access to both actions.
+
+## Cookie consent
+
+When optional analytics is configured with a valid `GOOGLE_ANALYTICS_ID`, the shared layout shows the cookie notice on
+every WebCAF page until a valid preference is saved, including direct public-page and bookmarked signed-in entry.
+The Cookies page itself and PDFs never show the notice. If analytics is disabled or its ID is invalid, only essential
+cookies are used and no notice is shown; the Cookies page remains available.
+
+Accept, Reject and the settings form submit to `/public/cookies/`, then redirect to that page with a one-time confirmation.
+The banner actions carry the originating page so users can return there after saving. Settings remain available
+through the footer, including before sign-in and without JavaScript. The success banner links back to the page
+the person came from, with a Start-page fallback when no safe origin is available. The return destination is
+validated as same-host and carried through validation, redirects and repeated saves; external URLs are rejected.
+
+The consent contract shared with analytics is `cookies_preference_set=true` together with
+`cookies_accepted=true` (accept) or `cookies_accepted=false` (reject). Missing or invalid values are not consent.
+Both cookies are host-only, use the root path and SameSite=Lax, and have a 24-month (730-day) lifetime via the Django
+setting `COOKIE_PREFERENCE_MAX_AGE`. Browsers may shorten this lifetime (for example,
+[Chrome limits cookies to 400 days](https://developer.chrome.com/blog/cookie-max-age-expires)). The cookies are Secure on
+HTTPS and when the deployed session-cookie policy requires it; they remain readable by the analytics JavaScript.
+Essential cookies are unaffected by either choice.
+
+Run the cookie browser scenarios with `make behave FEATURE_TEST_ARGS="-i cookies.feature"`.
 
 ## Analytics export
 

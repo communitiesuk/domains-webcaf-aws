@@ -19,70 +19,88 @@ const clearAnalyticsSession = () => {
   }
 };
 
+const ga4MeasurementId = document.querySelector('[data-ga4-measurement-id]')?.dataset.ga4MeasurementId;
+const ga4DisableFlag = ga4MeasurementId ? `ga-disable-${ga4MeasurementId}` : null;
+let rejectionPending = false;
 
-const banner = document.querySelector('#cookie-banner');
-if (banner) {
-  if (!Cookies.get('cookies_preference_set')) {
-    banner.style.display = 'block';
-    const cookieButtons = document.querySelectorAll('#cookie-banner .govuk-button');
-    if (cookieButtons.length === 2) {
-      cookieButtons[0].addEventListener('click', () => {
-        Cookies.set('cookies_accepted', 'true', { secure: true, sameSite: 'strict' });
-        Cookies.set('cookies_preference_set', 'true', { secure: true, sameSite: 'strict' });
-        document.querySelector('#cookie-banner').style.display = 'none';
-        document.querySelector('#cookie-banner-done').style.display = 'block';
-        activateAnalyticsScript();
-      });
-      cookieButtons[1].addEventListener('click', () => {
-        Cookies.set('cookies_accepted', 'false', { secure: true, sameSite: 'strict' });
-        Cookies.set('cookies_preference_set', 'true', { secure: true, sameSite: 'strict' });
-        clearAnalyticsSession();
-        document.querySelector('#cookie-banner').style.display = 'none';
-        document.querySelector('#cookie-banner-done').style.display = 'block';
-      });
-      const hideButton = document.querySelector('#cookie-banner-done .govuk-button');
-      if (hideButton) {
-        hideButton.addEventListener('click', () => {
-          document.querySelectorAll('.cookie-banner').forEach(banner => banner.style.display='none');
-        });
-      }
+const clearAnalyticsCookies = () => {
+  const streamCookie = `_ga_${ga4MeasurementId.slice(2)}`;
+  const countStreamCookies = () => document.cookie.split(';')
+    .filter(cookie => cookie.trimStart().startsWith(`${streamCookie}=`)).length;
+  let remaining = countStreamCookies();
+  if (!remaining) {
+    return;
+  }
+
+  // Older tags used GA4's automatic domain. Remove the shared-name cookie only
+  // at scopes where we can also remove a cookie for WebCAF's own stream.
+  const domains = [undefined];
+  const labels = window.location.hostname.split('.');
+  for (let index = 0; index < labels.length - 1; index++) {
+    domains.push(labels.slice(index).join('.'));
+  }
+  for (const domain of domains) {
+    Cookies.remove(streamCookie, { domain });
+    const count = countStreamCookies();
+    if (count < remaining) {
+      Cookies.remove('_ga', { domain });
+      remaining = count;
     }
-  } else {
-    if (Cookies.get('cookies_accepted') === 'true') {
-      activateAnalyticsScript();
-    } else {
-      clearAnalyticsSession();
+    if (!remaining) {
+      break;
     }
   }
-}
+};
 
+const applyAnalyticsPreference = () => {
+  const accepted = Cookies.get('cookies_preference_set') === 'true' && Cookies.get('cookies_accepted') === 'true';
+  if (ga4DisableFlag) {
+    window[ga4DisableFlag] = rejectionPending || !accepted;
+  }
+  if (accepted && !rejectionPending) {
+    activateAnalyticsScript();
+  } else if (!accepted) {
+    clearAnalyticsSession();
+    if (ga4DisableFlag) {
+      clearAnalyticsCookies();
+    }
+  }
+};
 
-// Cookies page
+// Consent applies on every page, including pages without a cookie notice.
+applyAnalyticsPreference();
 
-// show controls
-const cookiePageControls = document.querySelector('#cookies-analytics');
-if (cookiePageControls) {
-  cookiePageControls.style.display = 'block';
-
-  const cookiesAccepted = Cookies.get('cookies_accepted') === 'true';
-  document.querySelector('#use-cookies').checked = cookiesAccepted;
-  document.querySelector('#no-cookies').checked = !cookiesAccepted;
-
-  const saveButton = document.querySelector('#save-cookies');
-  if (saveButton) {
-    saveButton.addEventListener('click', () => {
-      if (document.querySelector('#use-cookies').checked) {
-        Cookies.set('cookies_preference_set', 'true', { secure: true, sameSite: 'strict' });
-        Cookies.set('cookies_accepted', 'true', { secure: true, sameSite: 'strict' });
+if (ga4DisableFlag) {
+  for (const form of document.querySelectorAll('[data-cookie-preference-form]')) {
+    form.addEventListener('submit', event => {
+      const preference = event.submitter?.name === 'analytics'
+        ? event.submitter.value
+        : new FormData(form).get('analytics');
+      if (preference === 'false') {
+        // Stop the running tag before navigation; the POST still saves the choice.
+        rejectionPending = true;
+        window[ga4DisableFlag] = true;
       }
-      if (document.querySelector('#no-cookies').checked) {
-        Cookies.set('cookies_preference_set', 'true', { secure: true, sameSite: 'strict' });
-        Cookies.set('cookies_accepted', 'false', { secure: true, sameSite: 'strict' });
-        clearAnalyticsSession();
-      }
-      document.querySelector('#cookie-success-back-link').href = document.referrer;
-      document.querySelector('#success-banner').style.display = 'block';
-      window.scrollTo(0, 0);
     });
   }
+
+  if ('BroadcastChannel' in window) {
+    const channel = new BroadcastChannel('webcaf-cookie-preference');
+    channel.addEventListener('message', applyAnalyticsPreference);
+    if (document.querySelector('[data-cookie-preference-saved]')) {
+      channel.postMessage('saved');
+    }
+  }
+
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      rejectionPending = false;
+      applyAnalyticsPreference();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      applyAnalyticsPreference();
+    }
+  });
 }
