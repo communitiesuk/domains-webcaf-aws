@@ -74,7 +74,8 @@ class DisabledAccessibilityStatementTest(BaseViewTest):
                 self.assertTemplateUsed(response, "accessibility.html")
                 self.assertTemplateNotUsed(response, "accessibility_statement.html")
                 self.assertContains(response, "Accessibility statement for 'Complete a WebCAF self-assessment'")
-                self.assertNotContains(response, "Draft:")
+                self.assertNotContains(response, "[To be completed after the accessibility audit.")
+                self.assertNotContains(response, "[Standard EHRC wording to be added.]")
                 self.assertNotContains(
                     response,
                     f'<a class="govuk-footer__link" href="{statement_url}">Accessibility statement</a>',
