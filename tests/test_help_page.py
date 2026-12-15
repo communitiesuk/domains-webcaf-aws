@@ -207,7 +207,8 @@ class GetHelpPageTest(BaseViewTest):
         self.assertRegex(banner, r"<strong[^>]*>\s*Beta\s*</strong>")
         self.assertRegex(
             banner,
-            r"This is a new service\. Your <a class='govuk-link' href='[^']+'>feedback</a> will help us improve it\.",
+            r"This is a new service\. Your <a class='govuk-link' href='[^']+' target='_blank' "
+            r"rel='noreferrer noopener'>feedback</a> will help us improve it\.",
         )
 
     # AC5
