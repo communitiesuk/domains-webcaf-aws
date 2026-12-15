@@ -1,13 +1,17 @@
 import re
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from tests.test_views.base_view_test import BaseViewTest
 
+
+@override_settings(FOOTER_ACCESSIBILITY_STATEMENT_ENABLED=True)
 class AccessibilityStatementTest(TestCase):
     def test_statement_is_public_and_shows_the_required_content_in_order(self):
         response = self.client.get(reverse("accessibility"))
 
+        self.assertTemplateUsed(response, "accessibility_statement.html")
         self.assertContains(
             response,
             "<title>Accessibility statement - Assess and manage your council's cyber resilience - GOV.UK</title>",
@@ -54,4 +58,25 @@ class AccessibilityStatementTest(TestCase):
 
                 self.assertContains(
                     response, f'<a class="govuk-back-link" href="{reverse("index")}">Back</a>', html=True
+                )
+
+
+@override_settings(FOOTER_ACCESSIBILITY_STATEMENT_ENABLED=False)
+class DisabledAccessibilityStatementTest(BaseViewTest):
+    def test_direct_url_serves_only_the_existing_statement_signed_in_and_signed_out(self):
+        signed_in, _ = self._login_with_role("organisation_lead", self.test_organisation)
+        statement_url = reverse("accessibility")
+
+        for auth_state, client in [("signed out", self.client), ("signed in", signed_in)]:
+            with self.subTest(auth_state=auth_state):
+                response = client.get(statement_url)
+
+                self.assertTemplateUsed(response, "accessibility.html")
+                self.assertTemplateNotUsed(response, "accessibility_statement.html")
+                self.assertContains(response, "Accessibility statement for 'Complete a WebCAF self-assessment'")
+                self.assertNotContains(response, "Draft:")
+                self.assertNotContains(
+                    response,
+                    f'<a class="govuk-footer__link" href="{statement_url}">Accessibility statement</a>',
+                    html=True,
                 )

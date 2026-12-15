@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+
+{% block title %}Accessibility statement {{ block.super }}{% endblock %}
+
+{% block beforeContent %}
+    <a class="govuk-back-link" href="{{ back_url }}">Back</a>
+{% endblock %}
+
+{% block content %}
+    <div class="govuk-grid-row">
+        <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-xl">Accessibility statement</h1>
+            <p class="govuk-body">This statement applies to the Assess and manage your council's cyber resilience service.</p>
+
+            <h2 class="govuk-heading-m">How accessible this service is</h2>
+            <p class="govuk-body">Draft: approved post-audit wording to be added.</p>
+
+            <h2 class="govuk-heading-m">Feedback and contact information</h2>
+            <p class="govuk-body">
+                If you need information in a different format, email
+                <a class="govuk-link" href="mailto:caf@localdigital.gov.uk">caf@localdigital.gov.uk</a>.
+            </p>
+
+            <h2 class="govuk-heading-m">Enforcement procedure</h2>
+            <p class="govuk-body">Draft: approved enforcement wording and link to be added.</p>
+
+            {# Add the statement preparation and last-reviewed dates here once confirmed. #}
+        </div>
+    </div>
+{% endblock %}

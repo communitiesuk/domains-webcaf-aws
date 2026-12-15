@@ -465,9 +465,10 @@ class FooterTest(BaseViewTest):
         self.assertIn("Cookies", html)
 
     def test_footer_pages_open(self):
-        for url_name in ["help", "cookies", "accessibility", "privacy"]:
-            with self.subTest(page=url_name):
-                self.assertEqual(self.client.get(reverse(url_name)).status_code, 200)
+        with self.settings(**ALL_FOOTER_LINKS_ON):
+            for url_name in ["help", "cookies", "accessibility", "privacy"]:
+                with self.subTest(page=url_name):
+                    self.assertEqual(self.client.get(reverse(url_name)).status_code, 200)
 
     def test_accessibility_footer_link_and_back_work_signed_in_and_signed_out(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
