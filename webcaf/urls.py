@@ -17,7 +17,7 @@ Including another URLconf
 
 from django.contrib import admin
 from django.urls import include, path
-from django.views.generic import TemplateView
+from django.views.generic import RedirectView, TemplateView
 from govuk_onelogin_django.views import AuthView
 
 from webcaf.webcaf.tip.views import (
@@ -49,6 +49,7 @@ from webcaf.webcaf.views import (
     ViewDraftAssessmentsView,
     ViewSubmittedAssessmentsView,
 )
+from webcaf.webcaf.views.accessibility import AccessibilityStatementView
 from webcaf.webcaf.views.assessor.review import (
     DownloadExcelReport,
     DownloadReport,
@@ -80,6 +81,7 @@ from webcaf.webcaf.views.cookies import CookieSettingsView
 from webcaf.webcaf.views.feedback import FeedbackBackView, FeedbackSentView, FeedbackView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
+from webcaf.webcaf.views.privacy import PrivacyNoticeView
 from webcaf.webcaf.views.sections import (
     DownloadSubmittedAssessmentPdf,
     SectionConfirmationView,
@@ -206,11 +208,11 @@ urlpatterns = [
     path("remove-profile/<int:user_profile_id>", RemoveUserProfileView.as_view(), name="remove-profile"),
     path("view-profiles/", UserProfilesView.as_view(), name="view-profiles"),
     # Public pages
-    path("public/data-usage-policy/", TemplateView.as_view(template_name="data-policy.html"), name="data-usage-policy"),
+    path("public/data-usage-policy/", RedirectView.as_view(pattern_name="privacy"), name="data-usage-policy"),
     path("public/cookies/", CookieSettingsView.as_view(), name="cookies"),
-    path("public/privacy/", TemplateView.as_view(template_name="privacy.html"), name="privacy"),
+    path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
     path("public/help/", GetHelpView.as_view(), name="help"),
-    path("public/accessibility/", TemplateView.as_view(template_name="accessibility.html"), name="accessibility"),
+    path("public/accessibility/", AccessibilityStatementView.as_view(), name="accessibility"),
     # Feedback is public so that people with sign-in problems can report them
     path("public/feedback/", FeedbackView.as_view(), name="feedback"),
     path("public/feedback/sent/", FeedbackSentView.as_view(), name="feedback-sent"),

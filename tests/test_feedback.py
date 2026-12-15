@@ -45,7 +45,8 @@ class FeedbackTestCase(TestCase):
 
     def sign_in(self) -> User:
         user = User.objects.create_user(username="person@example.gov.uk", email="person@example.gov.uk")
-        self.client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
+        # An identity provider session: since CS-510 a Django Admin session cannot open frontend pages.
+        self.client.force_login(user)
         return user
 
     def post(self, feedback=TEXT, **data):

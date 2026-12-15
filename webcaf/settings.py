@@ -559,9 +559,9 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 # Only send emails for staging and prod environments
 SEND_ASSESSMENT_COMPLETION_EMAILS = ENVIRONMENT in ["staging", "prod"]
 
-# Footer links that stay hidden until the content of their page is approved.
-# Both must be switched on before public beta (see docs/FOOTER_LINKS.md).
+# Hide the Accessibility statement footer link until its content is approved.
 FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMENT_ENABLED", default=False)
+# Select the notice shown at /public/privacy/. The footer link is always visible.
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
 
 # Get help page links. The guidance and webinar addresses are still to be

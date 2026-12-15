@@ -38,7 +38,9 @@ class GetHelpView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["breadcrumbs"] = [{"url": self.back_url(), "text": "Back", "class": "govuk-back-link"}]
+        context["breadcrumbs"] = [
+            {"url": self.back_url(), "text": "Back", "class": "govuk-back-link app-back-link--link-colour"}
+        ]
         context["guidance_url"] = settings.GET_HELP_GUIDANCE_URL
         context["webinars_url"] = settings.GET_HELP_WEBINARS_URL
         context["feedback_url"] = reverse("feedback")

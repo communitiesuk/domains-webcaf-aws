@@ -1,4 +1,5 @@
 import re
+from unittest.mock import patch
 
 from django.test import override_settings
 from django.urls import reverse
@@ -21,7 +22,10 @@ class GetHelpPageTest(BaseViewTest):
         return re.search(r"<main\b[^>]*>(.*?)</main>", response.content.decode(), re.S).group(1)
 
     def back_link(self, response):
-        links = re.findall(r'<a class="govuk-back-link"\s+href="([^"]*)">Back</a>', response.content.decode())
+        links = re.findall(
+            r'<a class="govuk-back-link app-back-link--link-colour"\s+href="([^"]*)">Back</a>',
+            response.content.decode(),
+        )
         self.assertEqual(len(links), 1, "expected exactly one Back link")
         return links[0]
 
@@ -178,12 +182,11 @@ class GetHelpPageTest(BaseViewTest):
 
         for paragraph in [
             'Email <a href="mailto:caf@localdigital.gov.uk" class="govuk-link">caf@localdigital.gov.uk</a> '
-            "to ask a question, report a problem or share feedback.",
-            "We aim to reply within 5 working days.",
-            "MHCLG has run webinars on the CAF and the independent assurance process.",
-            "Your Warning, Advice and Reporting Point (WARP) supports councils with local cyber issues "
-            "and how they are dealt with.",
-            "Tell us what worked, what did not and what is missing.",
+            "to ask a question, report a problem or share feedback. We aim to reply within 5 working days.",
+            "MHCLG runs regular webinars on the CAF and the independent assurance process.",
+            "Your Warning, Advice and Reporting Point (WARP) can help with local cyber issues "
+            "and share how other councils are dealing with them.",
+            "Tell us what worked, what did not, or what is missing. We read every response.",
         ]:
             with self.subTest(paragraph=paragraph):
                 self.assertContains(response, f'<p class="govuk-body">{paragraph}</p>', html=True)
@@ -193,6 +196,18 @@ class GetHelpPageTest(BaseViewTest):
         html = self.client.get(reverse("help")).content.decode()
 
         self.assertLess(html.index("govuk-back-link"), html.index("<h1"))
+
+    def test_beta_phase_banner_has_the_design_text(self):
+        with patch.dict("os.environ", {"ENVIRONMENT": "staging"}):
+            html = self.client.get(reverse("help")).content.decode()
+
+        banner = re.search(r'<div class="govuk-phase-banner\b.*?</div>\s*</div>', html, re.S).group(0)
+        self.assertRegex(banner, r"<strong[^>]*>\s*Beta\s*</strong>")
+        self.assertRegex(
+            banner,
+            r"This is a new service\. Your <a class='govuk-link' href='[^']+' target='_blank' "
+            r"rel='noreferrer noopener'>feedback</a> will help us improve it\.",
+        )
 
     # AC5
     def test_give_feedback_button_goes_to_the_feedback_form(self):
