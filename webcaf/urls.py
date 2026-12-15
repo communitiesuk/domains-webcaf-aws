@@ -43,6 +43,7 @@ from webcaf.webcaf.views import (
     EditAssessmentSystemView,
     EditAssessmentView,
     ExportAssessmentTemplateView,
+    GetHelpView,
     Index,
     MyOrganisationView,
     ViewDraftAssessmentsView,
@@ -208,7 +209,7 @@ urlpatterns = [
     path("public/data-usage-policy/", RedirectView.as_view(pattern_name="privacy"), name="data-usage-policy"),
     path("public/cookies/", CookieSettingsView.as_view(), name="cookies"),
     path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
-    path("public/help/", TemplateView.as_view(template_name="help.html"), name="help"),
+    path("public/help/", GetHelpView.as_view(), name="help"),
     path("public/accessibility/", TemplateView.as_view(template_name="accessibility.html"), name="accessibility"),
     path(
         "robots.txt",

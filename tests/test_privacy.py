@@ -1,11 +1,13 @@
 import re
 
+from django.test import override_settings
 from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
 
 
 class PrivacyNoticeTest(BaseViewTest):
+    @override_settings(FOOTER_PRIVACY_NOTICE_ENABLED=True)
     def test_public_notice_has_the_page_title_and_ordered_sections(self):
         response = self.client.get(reverse("privacy"))
 
@@ -34,6 +36,7 @@ class PrivacyNoticeTest(BaseViewTest):
         self.assertLess(html.index("govuk-phase-banner"), html.index(back_link))
         self.assertLess(html.index(back_link), html.index("<main "))
 
+    @override_settings(FOOTER_PRIVACY_NOTICE_ENABLED=True)
     def test_back_falls_back_to_start_or_dashboard_for_unusable_referrers(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
         privacy_url = reverse("privacy")
@@ -60,17 +63,25 @@ class PrivacyNoticeTest(BaseViewTest):
                         response, f'<a class="govuk-back-link" href="{reverse(fallback)}">Back</a>', html=True
                     )
 
-    def test_old_policy_address_redirects_to_the_notice(self):
+    def test_direct_and_legacy_urls_serve_only_the_selected_notice(self):
         client, _ = self._login_with_role("organisation_lead", self.test_organisation)
-        for browser, fallback in [(self.client, "index"), (client, "my-account")]:
-            with self.subTest(fallback=fallback):
-                response = browser.get("/public/data-usage-policy/", follow=True)
+        privacy_url = reverse("privacy")
+        entry_points = [(privacy_url, []), ("/public/data-usage-policy/", [(privacy_url, 302)])]
+        notices = [
+            (False, "privacy.html", "Changes to this notice", "Draft for review."),
+            (True, "privacy_notice.html", "Draft for review.", "Changes to this notice"),
+        ]
+        for enabled, template, expected_copy, excluded_copy in notices:
+            with self.settings(FOOTER_PRIVACY_NOTICE_ENABLED=enabled):
+                for browser, signed_in in [(self.client, False), (client, True)]:
+                    for url, redirects in entry_points:
+                        with self.subTest(enabled=enabled, signed_in=signed_in, url=url):
+                            response = browser.get(url, follow=True)
 
-                self.assertEqual(response.redirect_chain, [(reverse("privacy"), 302)])
-                self.assertContains(response, '<h1 class="govuk-heading-xl">Privacy notice</h1>', html=True)
-                self.assertContains(
-                    response, f'<a class="govuk-back-link" href="{reverse(fallback)}">Back</a>', html=True
-                )
+                            self.assertEqual(response.redirect_chain, redirects)
+                            self.assertTemplateUsed(response, template)
+                            self.assertContains(response, expected_copy)
+                            self.assertNotContains(response, excluded_copy)
 
     def test_old_policy_address_is_not_listed_on_help_or_in_the_sitemap(self):
         for url in [reverse("help"), "/sitemap.xml"]:
@@ -78,3 +89,6 @@ class PrivacyNoticeTest(BaseViewTest):
                 response = self.client.get(url)
 
                 self.assertNotContains(response, reverse("data-usage-policy"))
+
+        sitemap = self.client.get("/sitemap.xml")
+        self.assertContains(sitemap, reverse("privacy"))

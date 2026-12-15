@@ -400,3 +400,34 @@ main {
     cursor: not-allowed;
     opacity: 0.8;
 }
+
+
+/* ==========================================================================
+   #FOOTER
+   ========================================================================== */
+/* Footer links in the link colours, as the GOV.UK footer has them (www.gov.uk, checked 9 December 2026).
+   GOV.UK Frontend 5.11.1 still draws them in the text colour. Crown copyright stays in the text colour.
+   The order matters: every rule has the same weight, so focus must come last. */
+.govuk-footer__link:link {
+    color: #1d70b8;
+}
+
+.govuk-footer__link:visited {
+    color: #4c2c92;
+}
+
+.govuk-footer__link:hover {
+    color: #003078;
+}
+
+.govuk-footer__link:active,
+.govuk-footer__link:focus {
+    color: #0b0c0c;
+}
+
+.govuk-footer__copyright-logo:link,
+.govuk-footer__copyright-logo:visited,
+.govuk-footer__copyright-logo:active,
+.govuk-footer__copyright-logo:focus {
+    color: #0b0c0c;
+}

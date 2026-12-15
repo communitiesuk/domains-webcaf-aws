@@ -1,5 +1,6 @@
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from django.conf import settings
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.generic import TemplateView
@@ -8,10 +9,11 @@ from django.views.generic import TemplateView
 class PrivacyNoticeView(TemplateView):
     template_name = "privacy.html"
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        context["back_url"] = self.get_back_url()
-        return context
+    def get(self, request, *args, **kwargs):
+        if settings.FOOTER_PRIVACY_NOTICE_ENABLED:
+            self.template_name = "privacy_notice.html"
+            kwargs["back_url"] = self.get_back_url()
+        return super().get(request, *args, **kwargs)
 
     def get_back_url(self):
         fallback = reverse("my-account" if self.request.user.is_authenticated else "index")
