@@ -6,7 +6,8 @@
             <span class="govuk-service-navigation__service-name">
                 <a href="{% url 'index' %}" class="govuk-service-navigation__link">{% service_name %}</a>
             </span>
-            {% if request.user.is_authenticated %}
+            {% signed_in_to_frontend as frontend_user %}
+            {% if frontend_user %}
                 <nav aria-label="Menu" class="govuk-service-navigation__wrapper">
                     <button type="button" class="govuk-service-navigation__toggle govuk-js-service-navigation-toggle"
                             aria-controls="navigation" hidden>Menu

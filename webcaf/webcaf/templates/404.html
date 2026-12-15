@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load layout_tags %}
 
 {% block title %}Page not found {{ block.super }}{% endblock %}
 
@@ -18,7 +19,8 @@
             </p>
 
             <p class="govuk-body">
-                {% if request.user.is_authenticated %}
+                {% signed_in_to_frontend as frontend_user %}
+                {% if frontend_user %}
                     <a href="{% url 'my-account' %}" class="govuk-link">Go to your dashboard</a>
                 {% else %}
                     <a href="{% url 'index' %}" class="govuk-link">Go to the start page</a>

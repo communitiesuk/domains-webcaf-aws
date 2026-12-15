@@ -8,7 +8,7 @@ for enforcing authentication requirements across the application.
 import logging
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import BACKEND_SESSION_KEY, get_user_model
 from django.http import HttpRequest
 from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse
@@ -21,6 +21,37 @@ from webcaf.webcaf.models import AllowedEmailDomain
 from webcaf.webcaf.utils import mask_email
 
 EMAIL_DOMAIN_REJECTED_SESSION_KEY = "email_domain_rejected"
+
+# The identity provider backends. Only a session made by one of these may open
+# protected frontend pages. A session made by any other backend, such as the Django
+# Admin password sign-in, is an administration session and stays within Django Admin.
+APPROVED_FRONTEND_BACKENDS = frozenset({"webcaf.auth.OIDCBackend", "webcaf.auth.OneLoginBackend"})
+
+
+def is_administration_session(request) -> bool:
+    """
+    Say whether the request carries a signed-in session that no identity provider backend made.
+
+    That is a Django Admin session. It is redirected to the provider sign-in when it asks
+    for a protected frontend page, so it can arrive at the provider callback still signed in.
+    """
+    session = getattr(request, "session", None)
+    backend = session.get(BACKEND_SESSION_KEY) if session is not None else None
+    # Django records the backend's dotted path at sign-in and removes it at sign-out.
+    return isinstance(backend, str) and backend not in APPROVED_FRONTEND_BACKENDS
+
+
+def is_administration_session_for(request, email) -> bool:
+    """
+    Say whether the provider returned the email of the account signed in to Django Admin.
+
+    A provider sign-in made during a Django Admin session may create a frontend account for a
+    separate identity. It must not create a second account for the Django Admin account itself.
+    """
+    if not email or not is_administration_session(request):
+        return False
+    admin_email = getattr(getattr(request, "user", None), "email", None)
+    return isinstance(admin_email, str) and admin_email.lower() == email.lower()
 
 
 class OIDCBackend(OIDCAuthenticationBackend):
@@ -62,6 +93,12 @@ class OIDCBackend(OIDCAuthenticationBackend):
             }
         """
         user_email = claims.get("email")
+        # Following the sign-in redirect from Django Admin must not make a second account for
+        # the Django Admin account. A separate identity goes on to the checks below.
+        if is_administration_session_for(getattr(self, "request", None), user_email):
+            self.logger.warning("Rejected automatic OIDC user creation for the Django Admin account's own email")
+            return None
+
         if not AllowedEmailDomain.allows_email(user_email):
             self.logger.warning(mask_email(f"Rejected automatic OIDC user creation for {user_email}"))
             self.request.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY] = True
@@ -125,6 +162,11 @@ class OneLoginBackend(BaseOneLoginBackend):
     logger = logging.getLogger("OneLoginBackend")
 
     def authenticate(self, request: HttpRequest, **credentials):
+        # The One Login callback passes no credentials. A username and password belong to the
+        # Django Admin sign-in, which must not act on a One Login token left in the session.
+        if credentials:
+            return None
+
         client = get_client(request)
         if not has_valid_token(client):
             return None
@@ -153,6 +195,12 @@ class OneLoginBackend(BaseOneLoginBackend):
             return None
         if matching_users:
             return matching_users[0]
+
+        # Following the sign-in redirect from Django Admin must not make a second account for
+        # the Django Admin account. A separate identity goes on to the checks below.
+        if is_administration_session_for(request, email):
+            self.logger.warning("Rejected automatic One Login user creation for the Django Admin account's own email")
+            return None
 
         if not AllowedEmailDomain.allows_email(email):
             self.logger.warning(mask_email(f"Rejected automatic One Login user creation for {email}"))
@@ -225,6 +273,19 @@ class LoginRequiredMiddleware:
             "/sitemap.xml",
         ]
 
+    @staticmethod
+    def _session_may_open(request) -> bool:
+        """
+        Say whether an authenticated session may open the requested protected path.
+
+        Django Admin accepts any session and applies its own staff check. The 2FA page
+        is shared by administrators and frontend users. Every other protected path needs
+        a session made by an identity provider backend.
+        """
+        if request.path.startswith("/admin") or request.path == reverse("verify-2fa-token"):
+            return True
+        return request.session.get(BACKEND_SESSION_KEY) in APPROVED_FRONTEND_BACKENDS
+
     def __call__(self, request):
         """
         Process the request and enforce authentication requirements.
@@ -266,6 +327,16 @@ class LoginRequiredMiddleware:
                     return self.get_response(request)
 
                 self.logger.debug("Force authentication for %s", request.path)
+                return redirect(settings.LOGIN_URL)
+
+            # An administration session must not open the frontend, even when the account
+            # has a UserProfile. Send it to the provider sign-in instead.
+            if not self._session_may_open(request):
+                self.logger.info(
+                    "Session for user %s was not made by an identity provider. Redirecting %s to sign-in",
+                    request.user.id,
+                    request.path,
+                )
                 return redirect(settings.LOGIN_URL)
 
             # If the user is authenticated, check if they're verified'
