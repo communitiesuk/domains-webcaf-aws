@@ -14,7 +14,11 @@ or set it to `False`, to hide it. The two are independent, so each link can be s
 
 **Both links must be switched on before public beta.**
 
-A flag only hides the link in the footer. The page itself stays at its address.
+With the accessibility statement flag off, `/public/accessibility/` serves the existing statement and the footer link
+is hidden. With it on, the same URL serves the new statement and the footer link is visible. Keep the flag off in
+public deployments until [CS-930](https://mhclgdigital.atlassian.net/browse/CS-930) publishes the approved statement.
+
+The privacy notice flag only controls its footer link. The privacy notice stays available at `/public/privacy/`.
 
 The links and their order are listed once, in `FOOTER_LINKS` in `webcaf/webcaf/templatetags/layout_tags.py`.
 
