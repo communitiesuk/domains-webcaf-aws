@@ -9,14 +9,14 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
-from django.db import DatabaseError
+from django.db import DatabaseError, InterfaceError
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from webcaf.logging_filters import ExcludeFeedbackQueriesFilter
 from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
-from webcaf.sentry_scrubbing import scrub_feedback_event
+from webcaf.sentry_scrubbing import scrub_feedback_event, scrub_feedback_span
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, NotifyFailure, NotifyFailureCategory
 
@@ -111,6 +111,12 @@ class FeedbackFormPageTest(FeedbackTestCase):
 
         self.assert_form_page(response)
 
+    def test_form_shown_again_keeps_a_line_break_at_the_start_of_the_feedback(self):
+        # A browser drops one line break straight after the opening tag, so one is put there for it to drop.
+        response = self.post(feedback="\nSecond line" + "a" * 250)
+
+        self.assertContains(response, ">\n\nSecond line")
+
     def test_form_url_name(self):
         self.assertEqual(reverse("feedback"), FORM_URL)
         self.assertEqual(reverse("feedback-sent"), SENT_URL)
@@ -128,6 +134,21 @@ class FeedbackValidationTest(FeedbackTestCase):
 
         self.assert_field_error(response, "id_feedback", "Enter your feedback")
         self.assertEqual(Feedback.objects.count(), 0)
+
+    def test_empty_feedback_of_only_characters_that_cannot_be_seen_is_rejected(self):
+        # Zero-width space, zero-width joiner, byte order mark and a soft hyphen.
+        response = self.post(feedback="\u200b\u200d \ufeff\u00ad")
+
+        self.assert_field_error(response, "id_feedback", "Enter your feedback")
+        self.assertEqual(Feedback.objects.count(), 0)
+
+    def test_feedback_keeps_a_joiner_that_is_part_of_the_text(self):
+        # A zero-width joiner builds some emoji and letters; it stays when there is text around it.
+        text = "Good \U0001f468\u200d\U0001f469 work"
+
+        self.post(feedback=text)
+
+        self.assertEqual(Feedback.objects.get().text, text)
 
     def test_empty_feedback_keeps_the_email_that_was_typed(self):
         response = self.post(feedback="", email="person@example.gov.uk")
@@ -330,6 +351,20 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertEqual(logs.output, [f"ERROR:{LOGGER}:Feedback could not be saved (DatabaseError)"])
         # The confirmation page stays closed.
         self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
+    def test_save_failure_of_any_database_kind_is_handled_the_same_way(self):
+        # A closed connection raises InterfaceError, which is not a DatabaseError.
+        with (
+            patch("webcaf.webcaf.views.feedback.Feedback.objects.create", side_effect=InterfaceError("closed")),
+            patch(SEND) as send,
+            self.assertLogs(LOGGER, level="ERROR") as logs,
+        ):
+            response = self.post()
+
+        self.assertEqual(response.status_code, 500)
+        self.assertTemplateUsed(response, "500.html")
+        send.assert_not_called()
+        self.assertIn("Feedback could not be saved (InterfaceError)", logs.output[0])
 
 
 class FeedbackConfirmationTest(FeedbackTestCase):
@@ -596,6 +631,55 @@ class FeedbackPrivacyTest(FeedbackTestCase):
         self.assertNotIn(TEXT, str(event))
         self.assertNotIn(EMAIL, str(event))
         self.assertEqual(event["request"]["url"], "https://webcaf.example.gov.uk/public/feedback/")
+
+    def test_privacy_sentry_event_for_the_address_without_its_last_slash_is_scrubbed(self):
+        event = scrub_feedback_event(self.sentry_event("https://webcaf.example.gov.uk/public/feedback"), {})
+
+        self.assertNotIn(TEXT, str(event))
+        self.assertNotIn(EMAIL, str(event))
+
+    def test_privacy_sentry_event_has_no_feedback_or_email_from_the_error_message(self):
+        event = self.sentry_event()
+        event["exception"]["values"][0]["value"] = f"could not encode {TEXT} {EMAIL}"
+        event["logentry"] = {"message": f"failed for {TEXT}", "params": [EMAIL]}
+        event["message"] = f"failed for {EMAIL}"
+        event["extra"] = {"form": f"{TEXT} {EMAIL}"}
+
+        event = scrub_feedback_event(event, {})
+
+        self.assertNotIn(TEXT, str(event))
+        self.assertNotIn(EMAIL, str(event))
+        self.assertEqual(event["exception"]["values"][0]["type"], "RuntimeError")
+
+    def test_privacy_sentry_span_has_no_feedback_or_email_from_the_address(self):
+        query = "feedback=The+save+button&email=person%40example.gov.uk"
+        span = {
+            "attributes": {
+                "http.query": query,
+                "url.full": f"https://webcaf.example.gov.uk/public/feedback/?{query}",
+                "http.request.method": "GET",
+            }
+        }
+        next_request = {
+            "attributes": {
+                "url.full": "https://webcaf.example.gov.uk/public/feedback/sent/",
+                "http.request.header.referer": [f"https://webcaf.example.gov.uk/public/feedback/?{query}"],
+            }
+        }
+
+        for scrubbed in (scrub_feedback_span(span), scrub_feedback_span(next_request)):
+            self.assertNotIn("save+button", str(scrubbed))
+            self.assertNotIn("person%40example.gov.uk", str(scrubbed))
+        self.assertEqual(span["attributes"]["url.full"], "https://webcaf.example.gov.uk/public/feedback/")
+        self.assertEqual(span["attributes"]["http.request.method"], "GET")
+
+    def test_privacy_sentry_spans_for_other_pages_are_left_alone(self):
+        span = {
+            "attributes": {"http.query": "page=2", "url.full": "https://webcaf.example.gov.uk/view-systems/?page=2"}
+        }
+
+        self.assertEqual(scrub_feedback_span(copy.deepcopy(span)), span)
+        self.assertEqual(scrub_feedback_span({}), {})
 
     def test_privacy_sentry_events_for_other_pages_are_left_alone(self):
         event = self.sentry_event("https://webcaf.example.gov.uk/my-account/")

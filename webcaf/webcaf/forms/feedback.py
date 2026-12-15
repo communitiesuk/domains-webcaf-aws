@@ -36,7 +36,10 @@ class FeedbackForm(forms.Form):
         length_on_the_page = len(text.encode("utf-16-le", "surrogatepass")) // 2
         # Drop control characters that cannot be shown, keeping line breaks and tabs.
         text = "".join(char for char in text if char in "\n\t" or unicodedata.category(char) != "Cc").strip()
-        if not text:
+        # Format characters such as a zero-width space cannot be seen either. They are kept
+        # inside real text, where a joiner can be part of an emoji, but are not feedback alone.
+        seen = "".join(char for char in text if unicodedata.category(char) != "Cf").strip()
+        if not seen:
             raise ValidationError(self.fields["feedback"].error_messages["required"], code="required")
         if length_on_the_page > Feedback.MAX_LENGTH:
             raise ValidationError(f"Feedback must be {Feedback.MAX_LENGTH} characters or less", code="max_length")

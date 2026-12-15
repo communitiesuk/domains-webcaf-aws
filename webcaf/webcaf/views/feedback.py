@@ -4,7 +4,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import DatabaseError, transaction
+from django.db import Error as AnyDatabaseError
+from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.urls import Resolver404, resolve, reverse, reverse_lazy
@@ -109,8 +110,9 @@ class FeedbackView(FormView):
                     text=form.cleaned_data["feedback"],
                     email=form.cleaned_data["email"],
                 )
-        except DatabaseError as error:
+        except AnyDatabaseError as error:
             # Handled here, not raised: an unhandled error would carry the form to Sentry.
+            # Every database error, including a closed connection, which is not a DatabaseError.
             logger.error("Feedback could not be saved (%s)", type(error).__name__)
             return render(self.request, "500.html", status=500)
 

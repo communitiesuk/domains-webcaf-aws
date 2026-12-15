@@ -503,7 +503,7 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
-    from webcaf.sentry_scrubbing import scrub_feedback_event
+    from webcaf.sentry_scrubbing import scrub_feedback_event, scrub_feedback_span
 
     def scrub_headers(event, hint):
         request = event.get("request", {})
@@ -524,7 +524,7 @@ if SENTRY_DSN:
         # a span attribute, so X-Cf-Key is removed here as well as from events.
         span.get("attributes", {}).pop("http.request.header.x-cf-key", None)
 
-        return span
+        return scrub_feedback_span(span)
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """

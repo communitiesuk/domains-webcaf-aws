@@ -38,8 +38,11 @@
                         </p>
                     {% endfor %}
                     {# The count message id must be the textarea id followed by -info, or the count does not start. #}
-                    {# One line: white space inside a textarea is part of its value. #}
-                    <textarea class="govuk-textarea govuk-js-character-count{% if form.feedback.errors %} govuk-textarea--error{% endif %}" id="{{ form.feedback.id_for_label }}" name="{{ form.feedback.html_name }}" rows="5" aria-describedby="{{ form.feedback.id_for_label }}-info {{ form.feedback.id_for_label }}-hint{% if form.feedback.errors %} {{ form.feedback.id_for_label }}-error{% endif %}">{{ form.feedback.value|default_if_none:"" }}</textarea>
+                    {# White space inside a textarea is part of its value, apart from one line break #}
+                    {# straight after the opening tag, which a browser drops. One is put there, so a #}
+                    {# line break at the start of the feedback itself is kept. #}
+                    <textarea class="govuk-textarea govuk-js-character-count{% if form.feedback.errors %} govuk-textarea--error{% endif %}" id="{{ form.feedback.id_for_label }}" name="{{ form.feedback.html_name }}" rows="5" aria-describedby="{{ form.feedback.id_for_label }}-info {{ form.feedback.id_for_label }}-hint{% if form.feedback.errors %} {{ form.feedback.id_for_label }}-error{% endif %}">
+{{ form.feedback.value|default_if_none:"" }}</textarea>
                     <div id="{{ form.feedback.id_for_label }}-info" class="govuk-hint govuk-character-count__message">
                         You can enter up to {{ max_length }} characters
                     </div>
