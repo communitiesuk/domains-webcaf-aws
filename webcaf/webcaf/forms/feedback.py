@@ -14,6 +14,8 @@ class FeedbackForm(forms.Form):
     feedback = forms.CharField(
         label="Your feedback",
         widget=forms.Textarea,
+        # Spaces at the ends are counted before they are removed (see clean_feedback).
+        strip=False,
         error_messages={"required": "Enter your feedback"},
     )
     email = forms.EmailField(
@@ -28,10 +30,13 @@ class FeedbackForm(forms.Form):
         # Browsers submit a line break as two characters; the character count
         # on the page counts it as one, so count it as one here as well.
         text = text.replace("\r\n", "\n").replace("\r", "\n")
+        # The limit applies to what the character count counted, which includes
+        # spaces at the ends and characters that cannot be shown.
+        length_on_the_page = len(text)
         # Drop control characters that cannot be shown, keeping line breaks and tabs.
         text = "".join(char for char in text if char in "\n\t" or unicodedata.category(char) != "Cc").strip()
         if not text:
             raise ValidationError(self.fields["feedback"].error_messages["required"], code="required")
-        if len(text) > Feedback.MAX_LENGTH:
+        if length_on_the_page > Feedback.MAX_LENGTH:
             raise ValidationError(f"Feedback must be {Feedback.MAX_LENGTH} characters or less", code="max_length")
         return text

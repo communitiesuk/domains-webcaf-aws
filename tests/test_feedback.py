@@ -156,6 +156,21 @@ class FeedbackValidationTest(FeedbackTestCase):
         self.assertRedirects(response, SENT_URL)
         self.assertEqual(Feedback.objects.get().text, text.replace("\r\n", "\n"))
 
+    def test_limit_counts_spaces_at_the_ends_and_hidden_characters_like_the_page_does(self):
+        # Each is 256 on the page, although 255 would be left once it is tidied.
+        for text in ["a" * 255 + " ", " " + "a" * 255, "a" * 255 + "\r\n", "a" * 255 + "\x07"]:
+            with self.subTest(text=repr(text[:2] + text[-2:])):
+                response = self.post(feedback=text)
+
+                self.assert_field_error(response, "id_feedback", "Feedback must be 255 characters or less")
+                self.assertEqual(Feedback.objects.count(), 0)
+
+    def test_limit_allows_spaces_at_the_ends_within_255_and_stores_the_text_without_them(self):
+        response = self.post(feedback="  " + "a" * 252 + " ")
+
+        self.assertRedirects(response, SENT_URL)
+        self.assertEqual(Feedback.objects.get().text, "a" * 252)
+
     def test_email_in_the_wrong_format_is_rejected_and_nothing_is_stored(self):
         for email in ["not-an-email", "person@", "@example.gov.uk", "person@example", "a b@example.gov.uk"]:
             with self.subTest(email=email):
@@ -553,6 +568,18 @@ class FeedbackPrivacyTest(FeedbackTestCase):
                 self.assertEqual(event["exception"]["values"][0]["type"], "RuntimeError")
                 self.assertEqual(event["exception"]["values"][0]["stacktrace"]["frames"][0]["function"], "form_valid")
                 self.assertEqual(event["request"]["method"], "POST")
+
+    def test_privacy_sentry_event_has_no_feedback_or_email_from_the_address(self):
+        event = self.sentry_event(
+            f"https://webcaf.example.gov.uk/public/feedback/?feedback={TEXT}&email={EMAIL}#{TEXT}"
+        )
+        event["request"]["query_string"] = f"feedback={TEXT}&email={EMAIL}"
+
+        event = scrub_feedback_event(event, {})
+
+        self.assertNotIn(TEXT, str(event))
+        self.assertNotIn(EMAIL, str(event))
+        self.assertEqual(event["request"]["url"], "https://webcaf.example.gov.uk/public/feedback/")
 
     def test_privacy_sentry_events_for_other_pages_are_left_alone(self):
         event = self.sentry_event("https://webcaf.example.gov.uk/my-account/")
