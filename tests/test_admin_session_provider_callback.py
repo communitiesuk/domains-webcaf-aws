@@ -28,7 +28,7 @@ from webcaf.webcaf.models import AllowedEmailDomain, UserProfile
 from webcaf.webcaf.views.internal_access import InternalAccessCallbackView
 
 PASSWORD = "cs510-Passw0rd!"  # pragma: allowlist secret
-PASSWORD_BACKEND = "django.contrib.auth.backends.ModelBackend"
+MODEL_BACKEND = "django.contrib.auth.backends.ModelBackend"
 ALLOWED_DOMAIN = "example.gov.uk"
 
 # mozilla_django_oidc picks its callback class when its URLs are first imported, so the
@@ -49,7 +49,7 @@ ONE_LOGIN_SETTINGS = {
     "AUTHENTICATION_BACKENDS": (
         "webcaf.auth.OneLoginBackend",
         "axes.backends.AxesStandaloneBackend",
-        PASSWORD_BACKEND,
+        MODEL_BACKEND,
     ),
 }
 
@@ -72,7 +72,7 @@ INTERNAL_ACCESS_SETTINGS = {
     "AUTHENTICATION_BACKENDS": (
         "webcaf.auth.OIDCBackend",
         "axes.backends.AxesStandaloneBackend",
-        PASSWORD_BACKEND,
+        MODEL_BACKEND,
     ),
 }
 
@@ -98,7 +98,7 @@ class AdminSessionAtTheCallbackTest(BaseViewTest):
             reverse("admin:login"), {"username": user.username, "password": PASSWORD, "next": reverse("admin:index")}
         )
         self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
-        self.assertEqual(client.session[BACKEND_SESSION_KEY], PASSWORD_BACKEND)
+        self.assertEqual(client.session[BACKEND_SESSION_KEY], MODEL_BACKEND)
         return client
 
     def accounts_with(self, email: str) -> int:

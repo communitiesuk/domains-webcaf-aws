@@ -20,10 +20,10 @@ from django.test import Client, override_settings
 from django.urls import URLResolver, get_resolver, resolve, reverse
 
 from tests.test_views.base_view_test import BaseViewTest
-from webcaf.webcaf.models import UserProfile
+from webcaf.webcaf.models import Organisation, UserProfile
 
 PASSWORD = "cs510-Passw0rd!"  # pragma: allowlist secret
-PASSWORD_BACKEND = "django.contrib.auth.backends.ModelBackend"
+MODEL_BACKEND = "django.contrib.auth.backends.ModelBackend"
 # The provider backend is first in AUTHENTICATION_BACKENDS in every SSO_MODE.
 PROVIDER_BACKEND = settings.AUTHENTICATION_BACKENDS[0]
 
@@ -46,7 +46,7 @@ PROVIDER_CONFIGURATIONS = {
         "AUTHENTICATION_BACKENDS": (
             "webcaf.auth.OIDCBackend",
             "axes.backends.AxesStandaloneBackend",
-            PASSWORD_BACKEND,
+            MODEL_BACKEND,
         ),
     },
     "one-login": {
@@ -56,7 +56,7 @@ PROVIDER_CONFIGURATIONS = {
         "AUTHENTICATION_BACKENDS": (
             "webcaf.auth.OneLoginBackend",
             "axes.backends.AxesStandaloneBackend",
-            PASSWORD_BACKEND,
+            MODEL_BACKEND,
         ),
     },
 }
@@ -73,6 +73,8 @@ NEW_PERSON = {
 
 class AdminSessionBoundaryTest(BaseViewTest):
     """Accounts and sign-in helpers shared by the test classes below."""
+
+    test_organisation: Organisation
 
     @classmethod
     def setUpTestData(cls):
@@ -91,7 +93,7 @@ class AdminSessionBoundaryTest(BaseViewTest):
             reverse("admin:login"), {"username": user.username, "password": PASSWORD, "next": reverse("admin:index")}
         )
         self.assertRedirects(response, reverse("admin:index"), fetch_redirect_response=False)
-        self.assertEqual(client.session[BACKEND_SESSION_KEY], PASSWORD_BACKEND)
+        self.assertEqual(client.session[BACKEND_SESSION_KEY], MODEL_BACKEND)
         return client
 
     def provider_sign_in(self, user: User) -> Client:
