@@ -445,6 +445,30 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         response = self.replay(old_key)
         self.assertRedirects(response, reverse("session-expired"), fetch_redirect_response=False)
 
+    @override_settings(USER_IDLE_TIMEOUT=0.2)
+    def test_previous_session_stays_refused_when_the_sign_out_page_is_never_visited(self):
+        """Refused requests do not restart the timeout, so an idle session cannot come back to life."""
+        old_key = self.sign_in_as_cyber_advisor()
+        # While active, the session opens a page and can perform the operation.
+        self.assertEqual(self.replay(old_key).status_code, 200)
+        self.create_system(self.stale_client(old_key), "Added while active")
+        self.assertTrue(System.objects.filter(name="Added while active").exists())
+        last_activity = self.client.session["last_activity"]
+
+        time.sleep(0.3)
+
+        # The browser never follows the redirect; the same cookie keeps being used.
+        expired = reverse("session-expired")
+        for _ in range(3):
+            self.assertRedirects(self.replay(old_key), expired, fetch_redirect_response=False)
+        self.assertRedirects(self.stale_client(old_key).get("/"), expired, fetch_redirect_response=False)
+        response = self.create_system(self.stale_client(old_key), "Added with an idle session")
+        self.assertRedirects(response, expired, fetch_redirect_response=False)
+
+        self.assertFalse(System.objects.filter(name="Added with an idle session").exists())
+        self.assertEqual(self.client.session["last_activity"], last_activity)
+        self.assertRedirects(self.replay(old_key), expired, fetch_redirect_response=False)
+
     def test_previous_session_cannot_perform_an_operation_after_signing_out(self):
         old_key = self.sign_in_as_cyber_advisor()
         self.create_system(self.stale_client(old_key), "Added while signed in")
