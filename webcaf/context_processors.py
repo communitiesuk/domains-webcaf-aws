@@ -21,7 +21,7 @@ def variable_page_content(request):
         context = {
             "PHASE_CLASS": "",
             "PHASE_HEADER": "Beta",
-            "PHASE_CONTENT": "<div class='govuk-phase-banner__text'>Help us improve this service by <a class='govuk-link' href='https://forms.office.com/e/34eLTYNqnL' target='_blank'>reporting a problem or giving your feedback (opens in new tab)</a>.</div>",
+            "PHASE_CONTENT": "This is a new service. Your <a class='govuk-link' href='https://forms.office.com/e/34eLTYNqnL' target='_blank' rel='noreferrer noopener'>feedback</a> will help us improve it.",
         }
 
     context["GOOGLE_ANALYTICS_ID"], context["GOOGLE_ANALYTICS_TYPE"] = get_google_analytics_config()
