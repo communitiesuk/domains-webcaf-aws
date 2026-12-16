@@ -8,19 +8,24 @@ from webcaf.context_processors import phase_banner_context
 HEALTH_CHECK_PATH = "/health/"
 
 
-def _render_outage(template, **context):
-    # Passing only explicit context keeps session and authentication out of rendering.
-    return render_to_string(template, {**phase_banner_context(), **context})
+class OutageResponse(HttpResponse):
+    """An outage page that has already been rendered."""
 
 
-def _outage_response(status, template, **context):
-    response = HttpResponse(_render_outage(template, **context), status=status)
+def _render_outage(request, template, **context):
+    # Pass the nonce without exposing the request or running its context processors.
+    nonce = str(getattr(request, "csp_nonce", ""))
+    return render_to_string(template, {**phase_banner_context(), "outage_csp_nonce": nonce, **context})
+
+
+def _outage_response(request, status, template, **context):
+    response = OutageResponse(_render_outage(request, template, **context), status=status)
     add_never_cache_headers(response)
     return response
 
 
 def server_error(request):
-    return _outage_response(500, "500.html")
+    return _outage_response(request, 500, "500.html")
 
 
 def service_availability(get_response):
@@ -35,6 +40,7 @@ def service_availability(get_response):
 
         if settings.MAINTENANCE_MODE:
             return _outage_response(
+                request,
                 503,
                 "503.html",
                 maintenance_message=settings.MAINTENANCE_MESSAGE,
@@ -42,8 +48,8 @@ def service_availability(get_response):
             )
 
         response = get_response(request)
-        if response.status_code == 503:
-            content = _render_outage("500.html")
+        if response.status_code in (500, 503) and not isinstance(response, OutageResponse):
+            content = _render_outage(request, "500.html")
             response["Content-Type"] = "text/html; charset=utf-8"
             response.headers.pop("Content-Length", None)
             response.headers.pop("Content-Encoding", None)

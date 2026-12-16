@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -25,10 +26,8 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 self.assertContains(response, "Sorry, the service is unavailable", status_code=503)
                 self.assertContains(response, "Upgrading &lt;WebCAF&gt;.", status_code=503)
                 self.assertContains(response, "12:30pm on Thursday 1 July<br>2027", status_code=503)
-                self.assertContains(
-                    response, "If you need help before then, email caf@localdigital.gov.uk.", status_code=503
-                )
-                self.assertNotContains(response, "mailto:caf@localdigital.gov.uk", status_code=503)
+                self.assertContains(response, "If you need help before then, email", status_code=503)
+                self.assertContains(response, 'href="mailto:caf@localdigital.gov.uk"', status_code=503)
                 self.assertContains(
                     response,
                     "Anything you have already saved has been kept. You do not need to start&nbsp;again.",
@@ -36,6 +35,7 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 )
                 self.assertContains(response, "This is a new service.", status_code=503)
                 self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assert_outage_nonce(response)
             dispatch.assert_not_called()
             self.assertEqual(client.get("/assets/application.css").status_code, 200)
 
@@ -82,19 +82,36 @@ class ServiceAvailabilityTests(SimpleTestCase):
             "Anything you have already saved has been kept. You do not need to<br>start&nbsp;again.",
             status_code=500,
         )
-        self.assertContains(response, "If you need help, email caf@localdigital.gov.uk.", status_code=500)
-        self.assertNotContains(response, "mailto:caf@localdigital.gov.uk", status_code=500)
+        self.assertContains(response, "If you need help, email", status_code=500)
+        self.assertContains(response, 'href="mailto:caf@localdigital.gov.uk"', status_code=500)
         self.assertNotContains(response, "<time", status_code=500)
         self.assertNotContains(response, "private details", status_code=500)
         self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assert_outage_nonce(response)
 
-    def test_application_503_uses_generic_page_and_keeps_retry_after(self):
-        unavailable = HttpResponse("private details", status=503, headers={"Retry-After": "60"})
-        with patch("webcaf.webcaf.views.general.Index.dispatch", return_value=unavailable):
-            response = self.client.get("/")
+    def test_explicit_error_responses_use_generic_page(self):
+        for status in (500, 503):
+            with self.subTest(status=status):
+                headers = {"Retry-After": "60"} if status == 503 else {}
+                unavailable = HttpResponse("private details", status=status, headers=headers)
+                with patch("webcaf.webcaf.views.general.Index.dispatch", return_value=unavailable):
+                    response = self.client.get("/")
 
-        self.assertContains(response, "Sorry, the service is unavailable", status_code=503)
-        self.assertContains(response, "We are fixing a problem with the service. Try again later.", status_code=503)
-        self.assertNotContains(response, "private details", status_code=503)
-        self.assertEqual(response.headers["Retry-After"], "60")
-        self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertContains(response, "Sorry, the service is unavailable", status_code=status)
+                self.assertContains(
+                    response, "We are fixing a problem with the service. Try again later.", status_code=status
+                )
+                self.assertNotContains(response, "private details", status_code=status)
+                self.assertEqual(response.headers.get("Retry-After"), headers.get("Retry-After"))
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assert_outage_nonce(response)
+
+    def assert_outage_nonce(self, response):
+        script_policy = next(
+            directive
+            for directive in response.headers["Content-Security-Policy"].split(";")
+            if directive.strip().startswith("script-src ")
+        )
+        nonces = re.findall(r"'nonce-([^']+)'", script_policy)
+        self.assertEqual(len(nonces), 1)
+        self.assertContains(response, f'nonce="{nonces[0]}"', count=2, status_code=response.status_code)
