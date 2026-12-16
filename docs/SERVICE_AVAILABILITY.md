@@ -1,0 +1,39 @@
+# Planned maintenance
+
+WebCAF serves a maintenance page with HTTP 503 when `MAINTENANCE_MODE` is enabled.
+Previously saved assessments remain in the database. Requests that reach the maintenance
+page, including form submissions, stop before WebCAF processes them.
+
+## AWS setup
+
+Deploy the application with maintenance mode off first. Confirm the current ALB target
+group and ECS container health-check settings with the infrastructure team. For a
+Django liveness probe, use HTTP `GET /health/` with an expected status of 200. The path
+includes a trailing slash and bypasses maintenance, sessions and database access. Move
+any probe that uses the public landing page to `/health/` before enabling maintenance.
+Keep any separate dependency checks in place.
+
+Verify that targets stay healthy and that the public endpoint serves the application's
+503 page without caching or replacing it. Infrastructure fallback when Django cannot
+respond is covered by CS-854.
+
+## Enable, update or end maintenance
+
+Use the environment's ECS configuration process to set these values on the web container
+and roll out the task definition with the **same application image**.
+
+| Environment variable | Value |
+| --- | --- |
+| `MAINTENANCE_MODE` | `true` to enable maintenance. Defaults to `false`. |
+| `MAINTENANCE_MESSAGE` | Plain text explaining the interruption, for example `We are carrying out planned maintenance.` |
+| `MAINTENANCE_RETURN_AT` | Expected return date and time with an explicit UTC offset, for example `2027-07-01T12:30:00+01:00`. WebCAF displays it in UK time. |
+
+When enabled, Django validates the message and return time at startup. Invalid or
+missing values prevent the new task from starting. During a rolling update, tasks can
+briefly serve different states. After rollout, verify the public page returns 503 with
+the expected wording and time, and that `/health/` still returns 200.
+
+To update the wording or time, change the values and roll out the task definition again.
+To restore service, set `MAINTENANCE_MODE=false`, roll out the task definition and
+verify the public landing page returns 200 and normal sign-in works. The expected
+return time is informational. Maintenance stays enabled until an operator turns it off.

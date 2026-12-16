@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Service unavailable {{ block.super }}{% endblock %}
+
+{% block content %}
+    <div class="govuk-grid-row">
+        <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-xl">Sorry, the service is unavailable</h1>
+            {% block outage_message %}{% endblock %}
+            <p class="govuk-body">
+                If you need help{% block contact_timing %}{% endblock %}, email <a class="govuk-link" href="mailto:caf@localdigital.gov.uk">caf@localdigital.gov.uk</a>.
+            </p>
+        </div>
+    </div>
+{% endblock %}

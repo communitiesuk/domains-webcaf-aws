@@ -1,0 +1,13 @@
+{% extends "service-unavailable.html" %}
+{% load tz %}
+
+{% block contact_timing %} before then{% endblock %}
+{% block outage_message %}
+    <p class="govuk-body">{{ maintenance_message }}</p>
+    {% with uk_return=return_at|timezone:"Europe/London" %}
+        <p class="govuk-body">You will be able to use the service from
+            <time datetime="{{ uk_return|date:'c' }}">{{ uk_return|date:"f" }}{{ uk_return|date:"A"|lower }} on {{ uk_return|date:"l j F Y" }}</time>.
+        </p>
+    {% endwith %}
+    <p class="govuk-body">Anything you have already saved has been kept. You do not need to start again.</p>
+{% endblock %}

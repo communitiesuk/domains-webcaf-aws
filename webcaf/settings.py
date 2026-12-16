@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from csp.constants import NONCE, NONE, SELF
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.dateparse import parse_datetime
 from environ import Env
 from govuk_onelogin_django.types import AuthenticationLevel, IdentityConfidenceLevel
 
@@ -50,6 +51,19 @@ if SECRET_KEY == "not_set" and not DEBUG:  # pragma: allowlist secret
 APPEND_SLASH = True
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
 ENVIRONMENT = env.str("ENVIRONMENT", default=None)
+
+MAINTENANCE_MODE = env.bool("MAINTENANCE_MODE", default=False)
+MAINTENANCE_MESSAGE = env.str("MAINTENANCE_MESSAGE", default="").strip()
+MAINTENANCE_RETURN_AT = None
+if MAINTENANCE_MODE:
+    try:
+        MAINTENANCE_RETURN_AT = parse_datetime(env.str("MAINTENANCE_RETURN_AT", default=""))
+    except ValueError as exc:
+        raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset") from exc
+    if MAINTENANCE_RETURN_AT is None or MAINTENANCE_RETURN_AT.utcoffset() is None:
+        raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset")
+    if not MAINTENANCE_MESSAGE:
+        raise ImproperlyConfigured("MAINTENANCE_MESSAGE must be set when maintenance mode is enabled")
 
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
@@ -84,6 +98,7 @@ MIDDLEWARE = [
     "csp.middleware.CSPMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "webcaf.service_availability.service_availability",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
