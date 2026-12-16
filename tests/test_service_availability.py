@@ -24,12 +24,14 @@ class ServiceAvailabilityTests(SimpleTestCase):
             for response in (client.get("/"), client.post("/my-account/", {"draft": "data"})):
                 self.assertContains(response, "Sorry, the service is unavailable", status_code=503)
                 self.assertContains(response, "Upgrading &lt;WebCAF&gt;.", status_code=503)
-                self.assertContains(response, "12:30pm on Thursday 1 July 2027", status_code=503)
-                self.assertContains(response, "mailto:caf@localdigital.gov.uk", status_code=503)
-                self.assertContains(response, "If you need help before then, email", status_code=503)
+                self.assertContains(response, "12:30pm on Thursday 1 July<br>2027", status_code=503)
+                self.assertContains(
+                    response, "If you need help before then, email caf@localdigital.gov.uk.", status_code=503
+                )
+                self.assertNotContains(response, "mailto:caf@localdigital.gov.uk", status_code=503)
                 self.assertContains(
                     response,
-                    "Anything you have already saved has been kept. You do not need to start again.",
+                    "Anything you have already saved has been kept. You do not need to start&nbsp;again.",
                     status_code=503,
                 )
                 self.assertContains(response, "This is a new service.", status_code=503)
@@ -58,6 +60,16 @@ class ServiceAvailabilityTests(SimpleTestCase):
     def test_normal_landing_page_is_available_when_maintenance_is_disabled(self):
         self.assertEqual(self.client.get("/").status_code, 200)
 
+    @override_settings(
+        MAINTENANCE_MODE=True,
+        MAINTENANCE_MESSAGE="",
+        MAINTENANCE_RETURN_AT=datetime(2027, 7, 1, 8, tzinfo=timezone.utc),
+    )
+    def test_planned_outage_can_show_only_the_figma_copy(self):
+        response = self.client.get("/")
+        self.assertContains(response, "9am on Thursday 1 July<br>2027", status_code=503)
+        self.assertNotContains(response, '<p class="govuk-body"></p>', status_code=503, html=True)
+
     def test_unhandled_error_uses_generic_500_page(self):
         client = Client(raise_request_exception=False)
         with patch("webcaf.webcaf.views.general.Index.dispatch", side_effect=RuntimeError("private details")):
@@ -65,7 +77,13 @@ class ServiceAvailabilityTests(SimpleTestCase):
 
         self.assertContains(response, "Sorry, the service is unavailable", status_code=500)
         self.assertContains(response, "We are fixing a problem with the service. Try again later.", status_code=500)
-        self.assertContains(response, "mailto:caf@localdigital.gov.uk", status_code=500)
+        self.assertContains(
+            response,
+            "Anything you have already saved has been kept. You do not need to<br>start&nbsp;again.",
+            status_code=500,
+        )
+        self.assertContains(response, "If you need help, email caf@localdigital.gov.uk.", status_code=500)
+        self.assertNotContains(response, "mailto:caf@localdigital.gov.uk", status_code=500)
         self.assertNotContains(response, "<time", status_code=500)
         self.assertNotContains(response, "private details", status_code=500)
         self.assertIn("no-store", response.headers["Cache-Control"])

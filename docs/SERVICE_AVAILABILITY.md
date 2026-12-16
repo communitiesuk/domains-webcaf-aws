@@ -25,11 +25,11 @@ and roll out the task definition with the **same application image**.
 | Environment variable | Value |
 | --- | --- |
 | `MAINTENANCE_MODE` | `true` to enable maintenance. Defaults to `false`. |
-| `MAINTENANCE_MESSAGE` | Plain text explaining the interruption, for example `We are carrying out planned maintenance.` |
+| `MAINTENANCE_MESSAGE` | Optional plain text explaining the interruption. Leave it blank to show the return date and time directly after the heading. |
 | `MAINTENANCE_RETURN_AT` | Expected return date and time with an explicit UTC offset, for example `2027-07-01T12:30:00+01:00`. WebCAF displays it in UK time. |
 
-When enabled, Django validates the message and return time at startup. Invalid or
-missing values prevent the new task from starting. During a rolling update, tasks can
+When enabled, Django validates the return time at startup. An invalid or
+missing return time prevents the new task from starting. During a rolling update, tasks can
 briefly serve different states. After rollout, verify the public page returns 503 with
 the expected wording and time, and that `/health/` still returns 200.
 

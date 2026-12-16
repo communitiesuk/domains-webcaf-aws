@@ -62,8 +62,6 @@ if MAINTENANCE_MODE:
         raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset") from exc
     if MAINTENANCE_RETURN_AT is None or MAINTENANCE_RETURN_AT.utcoffset() is None:
         raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset")
-    if not MAINTENANCE_MESSAGE:
-        raise ImproperlyConfigured("MAINTENANCE_MESSAGE must be set when maintenance mode is enabled")
 
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
