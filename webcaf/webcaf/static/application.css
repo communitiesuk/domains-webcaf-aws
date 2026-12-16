@@ -66,6 +66,25 @@ span.govuk-header__logotype-text {
     text-decoration: underline;
 }
 
+/* A Back link in the link colour, as the Get help design shows it */
+.govuk-back-link.app-back-link--link-colour:link,
+.govuk-back-link.app-back-link--link-colour:visited {
+    color: #1d70b8;
+}
+
+.govuk-back-link.app-back-link--link-colour:hover {
+    color: #003078;
+}
+
+.govuk-back-link.app-back-link--link-colour:active,
+.govuk-back-link.app-back-link--link-colour:focus {
+    color: #0b0c0c;
+}
+
+.govuk-back-link.app-back-link--link-colour::before {
+    border-color: currentcolor;
+}
+
 /* The signed-in person's name and organisation, under the service navigation */
 .webcaf-signed-in-as {
     margin: 0;

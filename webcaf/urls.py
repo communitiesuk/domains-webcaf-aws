@@ -17,7 +17,7 @@ Including another URLconf
 
 from django.contrib import admin
 from django.urls import include, path
-from django.views.generic import TemplateView
+from django.views.generic import RedirectView, TemplateView
 from govuk_onelogin_django.views import AuthView
 
 from webcaf.entra_admin import entra_admin_callback
@@ -50,6 +50,7 @@ from webcaf.webcaf.views import (
     ViewDraftAssessmentsView,
     ViewSubmittedAssessmentsView,
 )
+from webcaf.webcaf.views.accessibility import AccessibilityStatementView
 from webcaf.webcaf.views.assessor.review import (
     DownloadExcelReport,
     DownloadReport,
@@ -80,13 +81,14 @@ from webcaf.webcaf.views.assessor.review_assessment import (
 from webcaf.webcaf.views.cookies import CookieSettingsView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
+from webcaf.webcaf.views.privacy import PrivacyNoticeView
 from webcaf.webcaf.views.sections import (
     DownloadSubmittedAssessmentPdf,
     SectionConfirmationView,
     ShowSubmissionConfirmationView,
     ViewSubmittedAssessment,
 )
-from webcaf.webcaf.views.session_expired import session_expired
+from webcaf.webcaf.views.session_expired import session_expired, signed_out
 from webcaf.webcaf.views.system import (
     CreateOrSkipSystemView,
     EditSystemView,
@@ -207,11 +209,11 @@ urlpatterns = [
     path("remove-profile/<int:user_profile_id>", RemoveUserProfileView.as_view(), name="remove-profile"),
     path("view-profiles/", UserProfilesView.as_view(), name="view-profiles"),
     # Public pages
-    path("public/data-usage-policy/", TemplateView.as_view(template_name="data-policy.html"), name="data-usage-policy"),
+    path("public/data-usage-policy/", RedirectView.as_view(pattern_name="privacy"), name="data-usage-policy"),
     path("public/cookies/", CookieSettingsView.as_view(), name="cookies"),
-    path("public/privacy/", TemplateView.as_view(template_name="privacy.html"), name="privacy"),
+    path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
     path("public/help/", GetHelpView.as_view(), name="help"),
-    path("public/accessibility/", TemplateView.as_view(template_name="accessibility.html"), name="accessibility"),
+    path("public/accessibility/", AccessibilityStatementView.as_view(), name="accessibility"),
     path(
         "robots.txt",
         TemplateView.as_view(template_name="robots.txt", content_type="text/plain"),
@@ -226,6 +228,7 @@ urlpatterns = [
     path("review/", TemplateView.as_view(template_name="assessor-index.html"), name="assessor-index"),
     path("peer-review/", TemplateView.as_view(template_name="peer-review-index.html"), name="peer-review-index"),
     path("session-expired/", session_expired, name="session-expired"),
+    path("signed-out/", signed_out, name="signed-out"),
     path(
         "authentication-error/",
         AuthenticationErrorView.as_view(),

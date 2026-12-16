@@ -4,7 +4,7 @@ from django.contrib.auth import logout
 from mozilla_django_oidc.views import OIDCAuthenticationCallbackView
 from requests import RequestException
 
-from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
+from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY, is_administration_session
 
 
 class InternalAccessCallbackView(OIDCAuthenticationCallbackView):
@@ -13,10 +13,13 @@ class InternalAccessCallbackView(OIDCAuthenticationCallbackView):
     logger = logging.getLogger("InternalAccessCallbackView")
 
     def login_failure(self):
-        domain_rejected = self.request.session.get(EMAIL_DOMAIN_REJECTED_SESSION_KEY, False)
-        logout(self.request)
-        if domain_rejected:
-            self.request.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY] = True
+        # A failed frontend sign-in must not end a Django Admin session. That session cannot
+        # open the frontend, so there is no frontend sign-in to clear.
+        if not is_administration_session(self.request):
+            domain_rejected = self.request.session.get(EMAIL_DOMAIN_REJECTED_SESSION_KEY, False)
+            logout(self.request)
+            if domain_rejected:
+                self.request.session[EMAIL_DOMAIN_REJECTED_SESSION_KEY] = True
         self.logger.warning("Internal Access authentication failed")
         return super().login_failure()
 

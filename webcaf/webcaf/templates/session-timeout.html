@@ -1,28 +1,21 @@
 {% extends "base.html" %}
 
-{% block title %}Session expired {{ block.super }}{% endblock %}
+{% block title %}You have been signed out {{ block.super }}{% endblock %}
 {% block content %}
     <div class="govuk-grid-row">
         <div class="govuk-grid-column-two-thirds">
-            <h1 class="govuk-heading-l">Your session has ended due to inactivity</h1>
+            <h1 class="govuk-heading-l">You have been signed out</h1>
             <p class="govuk-body">
-                Your session has ended because you haven't done anything for 90 minutes.
-                Any pages you have saved earlier will be stored.</p>
-
-            <div class="govuk-inset-text">
-                We have deleted your responses on pages which you did not save.
-            </div>
-            {% if is_staff %}
-                <a href="{% url 'admin:index' %}" role="button" draggable="false" class="govuk-button"
-                   title="Continue to login page">
-                    Continue
-                </a>
-            {% else %}
-                <a href="{% url 'my-account' %}" role="button" draggable="false" class="govuk-button"
-                   title="Continue to login page">
-                    Continue
-                </a>
-            {% endif %}
+                To protect your council's information, we sign you out after a period of inactivity.
+            </p>
+            <p class="govuk-body">
+                Anything you saved has been kept. Anything you were part-way through typing has not.
+            </p>
+            <a href="{{ sign_in_url }}"
+               role="button"
+               draggable="false"
+               class="govuk-button"
+               data-module="govuk-button">Sign in again</a>
         </div>
     </div>
 {% endblock %}

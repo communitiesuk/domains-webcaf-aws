@@ -1,20 +1,4 @@
-"""
-Django middleware to automatically log out users after a period of inactivity.
-
-This middleware checks if a user is authenticated and verified. If they are,
-it tracks their last activity time stored in the session. If the time since
-their last activity exceeds the `USER_IDLE_TIMEOUT` setting, the user is
-redirected to an "expire-session" URL, effectively logging them out.
-
-Key behaviors:
-- Only applies to users who pass the `is_verified()` check.
-- Resets the `last_activity` timestamp in the session on each request.
-- Excludes the session expiration URL (`session-expired`) and the logout
-  URL (`expire-session`) from the timeout logic to prevent redirect loops.
-- Includes a special case for the root path (`/`): if a user times out
-  on the root path (e.g., from a closed tab), their session is flushed
-  without a redirect to avoid unnecessary page loads.
-"""
+"""Track authenticated activity and redirect idle sessions to automatic sign-out."""
 
 import logging
 import time
@@ -30,13 +14,23 @@ from webcaf.entra_admin import BACKEND as ENTRA_ADMIN_BACKEND
 logger = logging.getLogger(__name__)
 
 
+def session_has_timed_out(request):
+    """Check the inactivity limit for the session’s authentication backend."""
+    last_activity = request.session.get("last_activity")
+    if not last_activity:
+        return False
+    idle_seconds = time.time() - last_activity
+    if request.session.get(BACKEND_SESSION_KEY) == ENTRA_ADMIN_BACKEND:
+        return idle_seconds >= settings.ENTRA_ADMIN_IDLE_TIMEOUT
+    return idle_seconds > settings.USER_IDLE_TIMEOUT
+
+
 class CafSessionTimeoutMiddleware:
     """
     Implements session timeout logic based on user inactivity.
 
-    Checks the time since the user's last activity against the
-    `USER_IDLE_TIMEOUT` setting. If the user is verified and has been
-    idle for too long, they are redirected to the session expiration page.
+    Redirects authenticated users to the session expiration page when their
+    backend-specific inactivity limit is reached.
     """
 
     def __init__(self, get_response):
@@ -58,35 +52,15 @@ class CafSessionTimeoutMiddleware:
         Returns:
             The HttpResponse object.
         """
-        # Check if the user is authenticated and verified
         if request.user.is_authenticated:
             session_expired_url = reverse("session-expired")
 
             # Avoid processing timeout logic on the expiry/logout pages
             if request.path not in [session_expired_url]:
-                last_activity = request.session.get("last_activity")
-                timeout_seconds = (
-                    settings.ENTRA_ADMIN_IDLE_TIMEOUT
-                    if request.session.get(BACKEND_SESSION_KEY) == ENTRA_ADMIN_BACKEND
-                    else settings.USER_IDLE_TIMEOUT
-                )
-
-                if last_activity and (time.time() - last_activity) >= timeout_seconds:
-                    user_id = request.user.pk
-                    # Special case: If the user times out on the root path,
-                    # likely from a closed tab, just flush the session
-                    # without redirecting.
-                    if request.path == "/":
-                        logger.info("User %s timed out on root path. Flushing session.", user_id)
-                        request.session.flush()
-                        # Continue processing the request (now as an anonymous user)
-                        response = self.get_response(request)
-                        return response
-                    else:
-                        # For all other pages, redirect to the explicit
-                        # session expiration page.
-                        logger.info("User %s timed out. Redirecting to expire-session.", user_id)
-                        return redirect("session-expired")
+                if session_has_timed_out(request):
+                    # The session expiration page ends the session and tells the person.
+                    logger.info("User %s timed out. Redirecting to session-expired.", request.user.pk)
+                    return redirect("session-expired")
 
                 # Update the last activity time for the current request
                 # Use debug level for this as it's frequent
