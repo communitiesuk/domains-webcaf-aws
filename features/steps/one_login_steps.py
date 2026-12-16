@@ -24,4 +24,4 @@ def sign_in_with_unverified_one_login_email(context, user_name):
 def log_out_through_one_login(context):
     context.page.get_by_role("button", name=re.compile("^Sign out")).click()
     base_url = re.escape(context.config.userdata["base_url"])
-    expect(context.page).to_have_url(re.compile(rf"{base_url}/\??$"))
+    expect(context.page).to_have_url(re.compile(rf"{base_url}/signed-out/$"))
