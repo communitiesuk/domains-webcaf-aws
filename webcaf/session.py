@@ -9,8 +9,8 @@ Key behaviours:
 - A request for a page or a form is recognised activity and restarts the timeout.
 - `session-status` only reads the session, so a browser can ask how long is left
   without extending it. `session-renew` restarts the timeout itself, after the CSRF check.
-- An expired session is never restarted. Every request made with it is refused and
-  sent to `session-expired`, which ends it.
+- An expired session is never restarted. The first request made with it ends it:
+  the session is deleted from the store and the browser is sent to `session-expired`.
 - Applies to every page, including the start page (`/`), so someone who
   returns after the timeout always sees the automatic sign-out page.
 """
@@ -80,14 +80,19 @@ class CafSessionTimeoutMiddleware:
             The HttpResponse object.
         """
         if request.user.is_authenticated:
-            # The expiry page ends the session. The status and renew views answer for
-            # themselves, and neither is activity just by being requested.
+            # These three end an expired session themselves. The status and renew views
+            # answer in JSON, and neither is activity just by being requested.
             handled_by_view = (reverse("session-expired"), reverse("session-status"), reverse("session-renew"))
 
             if request.path not in handled_by_view:
                 if session_has_timed_out(request):
-                    # The session expiration page ends the session and tells the person.
-                    logger.info("User %s timed out. Redirecting to session-expired.", request.user.pk)
+                    # Imported here because the view module imports this one.
+                    from webcaf.webcaf.views.session_expired import end_timed_out_session
+
+                    # End the session now, so it is gone even if the browser never follows
+                    # the redirect. The session expiration page then tells the person.
+                    logger.info("User %s timed out. Ending the session.", request.user.pk)
+                    end_timed_out_session(request)
                     return redirect("session-expired")
 
                 # Use debug level for this as it's frequent

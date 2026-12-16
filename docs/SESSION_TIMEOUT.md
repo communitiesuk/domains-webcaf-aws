@@ -25,14 +25,18 @@ The session, held in Redis/Valkey and shared by every application instance, stor
 time of the last recognised activity (`last_activity`). `CafSessionTimeoutMiddleware`
 in `webcaf/session.py` checks it on every request:
 
-- If the session has been idle for the timeout or longer, the request is refused and
-  redirected to `/session-expired/`, which ends the WebCAF session and the provider
-  session and shows the automatic sign-out page.
+- If the session has been idle for the timeout or longer, the request is refused. The
+  session is ended there and then: it is deleted from the store, and the browser is
+  redirected to `/session-expired/`, which ends the provider session and shows the
+  automatic sign-out page.
 - Otherwise the request is recognised activity and the timeout restarts in full.
 
-An expired session is never restarted, so every later request with it is refused too.
-A session that has been ended (by sign-out or expiry) is deleted from the store. A
-request that was in flight when it was deleted cannot save it back.
+The first request made with an expired session ends it, whatever it was asking for: a
+page, a form, `/session/status/` or `/session/renew/`. It does not matter whether the
+browser follows the redirect. Later requests with the same cookie are signed out and
+are sent to sign-in, and changing the timeout setting afterwards cannot bring the
+session back. A request that was in flight when a session was deleted cannot save it
+back. Signing in starts the timeout, even before a page has been opened.
 
 Nothing in this depends on JavaScript. Closing the browser, sleep, lost connectivity or
 disabled JavaScript only mean no activity is reported, so the session expires on time.
@@ -48,6 +52,8 @@ server signs the person out. Expiry does not change any saved data.
 
 Active: `200 {"active": true, "remaining_seconds": 900, "warning_seconds": 120}`.
 Not active: `401 {"active": false, "reason": "expired"}` or `"signed-out"`.
+
+A Django Admin session is answered as `"signed-out"` and is left untouched.
 
 Both act only on the session in the request's own cookie. They return durations, not
 clock times, so the browser's clock does not matter. Neither request counts as activity

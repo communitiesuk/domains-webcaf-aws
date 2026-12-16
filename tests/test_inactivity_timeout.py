@@ -13,12 +13,13 @@ from unittest.mock import patch
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.contrib.sessions.backends.cache import SessionStore
 from django.test import Client, override_settings
 from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.session import LAST_ACTIVITY_SESSION_KEY
-from webcaf.webcaf.models import System
+from webcaf.webcaf.models import System, UserProfile
 
 START = 1_800_000_000.0
 TIMEOUT = 15 * 60
@@ -54,6 +55,15 @@ class InactivityTestCase(BaseViewTest):
 
     def signed_in(self, client=None):
         return "_auth_user_id" in (client or self.client).session
+
+    def copy_of(self, session_key):
+        """A fresh client holding a copied session cookie, as a stale tab or a replay would."""
+        copy = Client()
+        copy.cookies[settings.SESSION_COOKIE_NAME] = session_key
+        return copy
+
+    def assert_sent_to_sign_in(self, response):
+        self.assertRedirects(response, reverse(settings.LOGIN_URL), fetch_redirect_response=False)
 
 
 class SettingsTest(InactivityTestCase):
@@ -134,17 +144,74 @@ class EnforcementTest(InactivityTestCase):
 
         self.assertRedirects(response, self.expired, fetch_redirect_response=False)
 
-    def test_enforcement_keeps_refusing_an_expired_session_that_was_never_ended(self):
-        self.sign_in()
+    def test_enforcement_expired_session_cannot_be_renewed_or_reused_when_the_redirect_is_never_followed(self):
+        """
+        Asked for in the CS-844 review: the browser never loads /session-expired/, and the
+        same cookie keeps being used, here to renew, to ask for the status and to save.
+        """
+        advisor = UserProfile.objects.get(role="cyber_advisor", organisation=self.test_organisation)
+        self.sign_in(profile=advisor)
+        key = self.client.session.session_key
+        new_system = {
+            "action": "confirm",
+            "name": "Added with an expired session",
+            "system_type": System.SYSTEM_TYPES[0][0],
+            "last_assessed": System.ASSESSED_CHOICES[0][0],
+            "system_owner": [System.OWNER_TYPES[0][0]],
+            "hosting_type": [System.HOSTING_TYPES[0][0]],
+            "corporate_services": [System.CORPORATE_SERVICES[0][0]],
+        }
 
-        self.at(TIMEOUT + 1)
-        self.client.get(self.page)  # refused; the browser never follows the redirect
-        self.at(TIMEOUT + 5)
-        self.client.post(self.renew)
-        self.client.get(self.status)
-        response = self.client.get(self.page)
+        self.at(TIMEOUT)
+        # Renewal comes first, from a copied cookie: the expired session is told so, and is ended.
+        response = self.copy_of(key).post(self.renew)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"active": False, "reason": "expired"})
+        self.assertFalse(SessionStore().exists(key))
+
+        # Nothing that follows brings it back, however often it is tried.
+        for seconds in (TIMEOUT + 1, TIMEOUT + 60, TIMEOUT + 3600):
+            self.at(seconds)
+            for client in (self.client, self.copy_of(key)):
+                with self.subTest(seconds=seconds, client="original" if client is self.client else "copy"):
+                    self.assertEqual(client.post(self.renew).json(), {"active": False, "reason": "signed-out"})
+                    self.assertEqual(client.get(self.status).json(), {"active": False, "reason": "signed-out"})
+                    self.assert_sent_to_sign_in(client.get(self.page))
+                    self.assert_sent_to_sign_in(client.post(reverse("create-new-system"), data=new_system))
+                    self.assertFalse(self.signed_in(client))
+        self.assertFalse(System.objects.filter(name="Added with an expired session").exists())
+        self.assertFalse(SessionStore().exists(key))
+
+    def test_enforcement_first_refused_page_ends_the_session_in_the_store(self):
+        self.sign_in()
+        key = self.client.session.session_key
+
+        self.at(TIMEOUT)
+        response = self.copy_of(key).get(self.page)  # refused; the redirect is never followed
 
         self.assertRedirects(response, self.expired, fetch_redirect_response=False)
+        self.assertFalse(SessionStore().exists(key))
+        self.assert_sent_to_sign_in(self.copy_of(key).get(self.page))
+
+    def test_enforcement_refused_session_stays_ended_if_the_timeout_is_raised_later(self):
+        self.sign_in()
+        key = self.client.session.session_key
+
+        self.at(TIMEOUT)
+        self.copy_of(key).get(self.page)
+        with override_settings(USER_IDLE_TIMEOUT=24 * 60 * 60):
+            self.assert_sent_to_sign_in(self.copy_of(key).get(self.page))
+            self.assertEqual(self.copy_of(key).post(self.renew).status_code, 401)
+
+    def test_enforcement_starts_the_timeout_for_a_session_that_has_opened_no_page(self):
+        client = Client()
+        client.force_login(self.user_profile.user)
+
+        self.assertEqual(client.get(self.status).json()["remaining_seconds"], TIMEOUT)
+        self.at(TIMEOUT)
+
+        self.assertEqual(client.get(self.status).json(), {"active": False, "reason": "expired"})
+        self.assertFalse(self.signed_in(client))
 
 
 class ActivityTest(InactivityTestCase):
@@ -166,8 +233,8 @@ class ActivityTest(InactivityTestCase):
             self.assertEqual(self.client.get(self.status).json()["remaining_seconds"], TIMEOUT - seconds)
         self.at(TIMEOUT)
 
-        self.assertEqual(self.client.get(self.status).status_code, 401)
-        self.assertRedirects(self.client.get(self.page), self.expired, fetch_redirect_response=False)
+        self.assertEqual(self.client.get(self.status).json(), {"active": False, "reason": "expired"})
+        self.assert_sent_to_sign_in(self.client.get(self.page))
 
     def test_activity_is_not_recorded_by_a_get_of_the_renew_address(self):
         self.sign_in()
@@ -207,7 +274,8 @@ class RenewTest(InactivityTestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"active": False, "reason": "expired"})
-        self.assertEqual(self.client.session[LAST_ACTIVITY_SESSION_KEY], START)
+        self.assertFalse(self.signed_in())
+        self.assertNotIn(LAST_ACTIVITY_SESSION_KEY, self.client.session)
 
     def test_renew_is_refused_without_a_session(self):
         response = self.client.post(self.renew)
@@ -315,8 +383,8 @@ class UserScopeTest(InactivityTestCase):
                 self.at(TIMEOUT - 1)
                 self.assertEqual(client.get(self.status).json()["remaining_seconds"], 1)
                 self.at(TIMEOUT)
-                self.assertEqual(client.get(self.status).status_code, 401)
-                self.assertRedirects(client.get(self.page), self.expired, fetch_redirect_response=False)
+                self.assertEqual(client.get(self.status).json(), {"active": False, "reason": "expired"})
+                self.assert_sent_to_sign_in(client.get(self.page))
 
     def test_user_scope_leaves_django_admin_staff_on_their_own_timeout(self):
         staff = User.objects.create_superuser("staff", "staff@example.gov.uk", "x")
@@ -331,6 +399,20 @@ class UserScopeTest(InactivityTestCase):
         self.assertNotContains(response, "session-timeout-warning")
         self.at(TIMEOUT + 60 + 90 * 60)
         self.assertRedirects(self.client.get(admin), self.expired, fetch_redirect_response=False)
+
+    def test_user_scope_tells_a_django_admin_session_it_has_no_main_service_session(self):
+        User.objects.create_superuser("staff", "staff@example.gov.uk", "x")
+        self.client.post(reverse("admin:login"), {"username": "staff", "password": "x"})  # pragma: allowlist secret
+        self.assertTrue(self.signed_in())
+        self.client.get(reverse("admin:index"))
+
+        self.at(600)
+        for response in (self.client.get(self.status), self.client.post(self.renew)):
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.json(), {"active": False, "reason": "signed-out"})
+
+        self.assertTrue(self.signed_in())
+        self.assertEqual(self.client.session[LAST_ACTIVITY_SESSION_KEY], START)
 
 
 class SecurityTest(InactivityTestCase):
