@@ -36,7 +36,7 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 )
                 self.assertContains(response, "This is a new service.", status_code=503)
                 self.assertIn("no-store", response.headers["Cache-Control"])
-                self.assert_outage_nonce(response)
+                self.assert_script_nonce(response)
             dispatch.assert_not_called()
             self.assertEqual(client.get("/assets/application.css").status_code, 200)
 
@@ -58,8 +58,12 @@ class ServiceAvailabilityTests(SimpleTestCase):
                     if enabled:
                         self.assertEqual(self.client.get("/health").status_code, 503)
 
-    def test_normal_landing_page_is_available_when_maintenance_is_disabled(self):
-        self.assertEqual(self.client.get("/").status_code, 200)
+    def test_normal_landing_page_has_script_nonce_with_analytics_disabled(self):
+        with patch.dict("os.environ", {"GOOGLE_ANALYTICS_ID": ""}):
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_script_nonce(response)
 
     @override_settings(
         MAINTENANCE_MODE=True,
@@ -89,7 +93,7 @@ class ServiceAvailabilityTests(SimpleTestCase):
         self.assertNotContains(response, "<time", status_code=500)
         self.assertNotContains(response, "private details", status_code=500)
         self.assertIn("no-store", response.headers["Cache-Control"])
-        self.assert_outage_nonce(response)
+        self.assert_script_nonce(response)
 
     def test_explicit_error_responses_use_generic_page(self):
         for status in (500, 503):
@@ -106,7 +110,7 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 self.assertNotContains(response, "private details", status_code=status)
                 self.assertEqual(response.headers.get("Retry-After"), headers.get("Retry-After"))
                 self.assertIn("no-store", response.headers["Cache-Control"])
-                self.assert_outage_nonce(response)
+                self.assert_script_nonce(response)
 
     def test_configured_unplanned_copy_is_rendered_as_plain_text(self):
         copy = {**settings.OUTAGE_COPY, "unplanned_message": "Try again <later>.", "contact_email": "help@example.org"}
@@ -120,7 +124,7 @@ class ServiceAvailabilityTests(SimpleTestCase):
         self.assertContains(response, "email help@example.org.", status_code=503)
         self.assertNotContains(response, "mailto:", status_code=503)
 
-    def assert_outage_nonce(self, response):
+    def assert_script_nonce(self, response):
         script_policy = next(
             directive
             for directive in response.headers["Content-Security-Policy"].split(";")
