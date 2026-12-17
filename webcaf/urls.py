@@ -20,6 +20,7 @@ from django.urls import include, path
 from django.views.generic import RedirectView, TemplateView
 from govuk_onelogin_django.views import AuthView
 
+from webcaf.service_availability import server_error
 from webcaf.webcaf.tip.views import (
     TipDetailView,
     TipIndexView,
@@ -136,6 +137,8 @@ one_login_paths = (
     ],
     "one_login",
 )
+
+handler500 = server_error
 
 urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),

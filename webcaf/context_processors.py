@@ -3,27 +3,23 @@ import os
 from webcaf.webcaf.utils.cookies import get_analytics_preference, get_google_analytics_config
 
 
-def variable_page_content(request):
-    """
-    Provide environment-dependent values for rendering pages
-    (e.g. header text for the phase banner)
-    :param request: current HTTP request
-    :return:
-    """
+def phase_banner_context():
     phase = os.getenv("ENVIRONMENT")
     if phase not in ["prod", "staging"]:
-        context = {
+        return {
             "PHASE_CLASS": "govuk-tag--pink",
             "PHASE_HEADER": "Prototype",
             "PHASE_CONTENT": "This is not a full service. It is not production code and you might experience problems.",
         }
-    else:
-        context = {
-            "PHASE_CLASS": "",
-            "PHASE_HEADER": "Beta",
-            "PHASE_CONTENT": "This is a new service. Your <a class='govuk-link' href='https://forms.office.com/e/34eLTYNqnL' target='_blank' rel='noreferrer noopener'>feedback</a> will help us improve it.",
-        }
+    return {
+        "PHASE_CLASS": "",
+        "PHASE_HEADER": "Beta",
+        "PHASE_CONTENT": "This is a new service. Your <a class='govuk-link' href='https://forms.office.com/e/34eLTYNqnL' target='_blank' rel='noreferrer noopener'>feedback</a> will help us improve it.",
+    }
 
+
+def variable_page_content(request):
+    context = phase_banner_context()
     context["GOOGLE_ANALYTICS_ID"], context["GOOGLE_ANALYTICS_TYPE"] = get_google_analytics_config()
 
     resolver_match = getattr(request, "resolver_match", None)
