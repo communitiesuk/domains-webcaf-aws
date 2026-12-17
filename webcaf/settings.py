@@ -19,6 +19,7 @@ from uuid import UUID
 
 from csp.constants import NONCE, NONE, SELF
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.dateparse import parse_datetime
 from environ import Env
 from govuk_onelogin_django.types import AuthenticationLevel, IdentityConfidenceLevel
 
@@ -51,6 +52,35 @@ if SECRET_KEY == "not_set" and not DEBUG:  # pragma: allowlist secret
 APPEND_SLASH = True
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
 ENVIRONMENT = env.str("ENVIRONMENT", default=None)
+
+MAINTENANCE_MODE = env.bool("MAINTENANCE_MODE", default=False)
+MAINTENANCE_MESSAGE = env.str("MAINTENANCE_MESSAGE", default="").strip()
+OUTAGE_COPY = {
+    "heading": env.str("OUTAGE_HEADING", default="Sorry, the service is unavailable"),
+    "planned_return_intro": env.str("OUTAGE_PLANNED_RETURN_INTRO", default="You will be able to use the service from"),
+    "unplanned_message": env.str(
+        "OUTAGE_UNPLANNED_MESSAGE", default="We are fixing a problem with the service. Try again later."
+    ),
+    "planned_saved_work": env.str(
+        "OUTAGE_PLANNED_SAVED_WORK",
+        default="Anything you have already saved has been kept. You do not need to start\u00a0again.",
+    ),
+    "unplanned_saved_work": env.str(
+        "OUTAGE_UNPLANNED_SAVED_WORK",
+        default="Anything you have already saved has been kept. You do not need to\nstart\u00a0again.",
+    ),
+    "planned_contact_intro": env.str("OUTAGE_PLANNED_CONTACT_INTRO", default="If you need help before then, email"),
+    "unplanned_contact_intro": env.str("OUTAGE_UNPLANNED_CONTACT_INTRO", default="If you need help, email"),
+    "contact_email": env.str("OUTAGE_CONTACT_EMAIL", default="caf@localdigital.gov.uk"),
+}
+MAINTENANCE_RETURN_AT = None
+if MAINTENANCE_MODE:
+    try:
+        MAINTENANCE_RETURN_AT = parse_datetime(env.str("MAINTENANCE_RETURN_AT", default=""))
+    except ValueError as exc:
+        raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset") from exc
+    if MAINTENANCE_RETURN_AT is None or MAINTENANCE_RETURN_AT.utcoffset() is None:
+        raise ImproperlyConfigured("MAINTENANCE_RETURN_AT must be an ISO 8601 date and time with an offset")
 
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
@@ -99,6 +129,7 @@ MIDDLEWARE = [
     "csp.middleware.CSPMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "webcaf.service_availability.service_availability",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
