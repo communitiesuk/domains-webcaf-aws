@@ -8,6 +8,9 @@ x-one-login-feature-variables: &one-login-feature-variables
   GOV_UK_ONE_LOGIN_OPENID_CONFIG_URL: http://one-login-simulator:3000/.well-known/openid-configuration
   GOV_UK_ONE_LOGIN_SCOPE: openid email
   GOV_UK_ONE_LOGIN_ENVIRONMENT: integration
+  # TEMPORARY with the CS-867 review values in docker-compose.yml: feature tests keep the real timeout.
+  USER_IDLE_TIMEOUT_SECONDS: "900"
+  USER_IDLE_WARNING_SECONDS: "120"
   # Browser tests intercept requests for this synthetic GA4 stream.
   GOOGLE_ANALYTICS_ID: G-WEBCAFTEST
   # Do not inherit developer Notify credentials from webcaf/.env.
