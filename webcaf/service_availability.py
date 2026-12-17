@@ -15,7 +15,9 @@ class OutageResponse(HttpResponse):
 def _render_outage(request, template, **context):
     # Pass the nonce without exposing the request or running its context processors.
     nonce = str(getattr(request, "csp_nonce", ""))
-    return render_to_string(template, {**phase_banner_context(), "outage_csp_nonce": nonce, **context})
+    return render_to_string(
+        template, {**phase_banner_context(), "outage_csp_nonce": nonce, "outage_copy": settings.OUTAGE_COPY, **context}
+    )
 
 
 def _outage_response(request, status, template, **context):

@@ -37,3 +37,19 @@ To update the wording or time, change the values and roll out the task definitio
 To restore service, set `MAINTENANCE_MODE=false`, roll out the task definition and
 verify the public landing page returns 200 and normal sign-in works. The expected
 return time is informational. Maintenance stays enabled until an operator turns it off.
+
+## Update outage page copy
+
+Use the same configuration-only rollout to change the planned or unplanned page copy.
+Unset variables use the default copy. Set copy as plain text.
+
+| Environment variable | Controls |
+| --- | --- |
+| `OUTAGE_HEADING` | Main heading on both pages |
+| `OUTAGE_PLANNED_RETURN_INTRO` | Wording before the configured return time |
+| `OUTAGE_UNPLANNED_MESSAGE` | Main message on the unplanned page |
+| `OUTAGE_PLANNED_SAVED_WORK` | Saved-work reassurance on the planned page |
+| `OUTAGE_UNPLANNED_SAVED_WORK` | Saved-work reassurance on the unplanned page |
+| `OUTAGE_PLANNED_CONTACT_INTRO` | Wording before the email address on the planned page |
+| `OUTAGE_UNPLANNED_CONTACT_INTRO` | Wording before the email address on the unplanned page |
+| `OUTAGE_CONTACT_EMAIL` | CAF email address shown as plain text on both pages |

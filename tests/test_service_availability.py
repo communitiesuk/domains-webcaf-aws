@@ -27,10 +27,11 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 self.assertContains(response, "Upgrading &lt;WebCAF&gt;.", status_code=503)
                 self.assertContains(response, "12:30pm on Thursday 1 July<br>2027", status_code=503)
                 self.assertContains(response, "If you need help before then, email", status_code=503)
-                self.assertContains(response, 'href="mailto:caf@localdigital.gov.uk"', status_code=503)
+                self.assertContains(response, "email caf@localdigital.gov.uk.", status_code=503)
+                self.assertNotContains(response, "mailto:", status_code=503)
                 self.assertContains(
                     response,
-                    "Anything you have already saved has been kept. You do not need to start&nbsp;again.",
+                    "Anything you have already saved has been kept. You do not need to start\u00a0again.",
                     status_code=503,
                 )
                 self.assertContains(response, "This is a new service.", status_code=503)
@@ -79,11 +80,12 @@ class ServiceAvailabilityTests(SimpleTestCase):
         self.assertContains(response, "We are fixing a problem with the service. Try again later.", status_code=500)
         self.assertContains(
             response,
-            "Anything you have already saved has been kept. You do not need to<br>start&nbsp;again.",
+            "Anything you have already saved has been kept. You do not need to<br>start\u00a0again.",
             status_code=500,
         )
         self.assertContains(response, "If you need help, email", status_code=500)
-        self.assertContains(response, 'href="mailto:caf@localdigital.gov.uk"', status_code=500)
+        self.assertContains(response, "email caf@localdigital.gov.uk.", status_code=500)
+        self.assertNotContains(response, "mailto:", status_code=500)
         self.assertNotContains(response, "<time", status_code=500)
         self.assertNotContains(response, "private details", status_code=500)
         self.assertIn("no-store", response.headers["Cache-Control"])
@@ -105,6 +107,18 @@ class ServiceAvailabilityTests(SimpleTestCase):
                 self.assertEqual(response.headers.get("Retry-After"), headers.get("Retry-After"))
                 self.assertIn("no-store", response.headers["Cache-Control"])
                 self.assert_outage_nonce(response)
+
+    def test_configured_unplanned_copy_is_rendered_as_plain_text(self):
+        copy = {**settings.OUTAGE_COPY, "unplanned_message": "Try again <later>.", "contact_email": "help@example.org"}
+        with (
+            self.settings(OUTAGE_COPY=copy),
+            patch("webcaf.webcaf.views.general.Index.dispatch", return_value=HttpResponse(status=503)),
+        ):
+            response = self.client.get("/")
+
+        self.assertContains(response, "Try again &lt;later&gt;.", status_code=503)
+        self.assertContains(response, "email help@example.org.", status_code=503)
+        self.assertNotContains(response, "mailto:", status_code=503)
 
     def assert_outage_nonce(self, response):
         script_policy = next(

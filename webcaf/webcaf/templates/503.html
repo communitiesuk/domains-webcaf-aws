@@ -1,13 +1,14 @@
 {% extends "service-unavailable.html" %}
 {% load tz %}
 
-{% block contact_timing %} before then{% endblock %}
+{% block contact_intro %}{{ outage_copy.planned_contact_intro }}{% endblock %}
+{% block saved_work %}{{ outage_copy.planned_saved_work|linebreaksbr }}{% endblock %}
 {% block outage_message %}
     {% if maintenance_message %}
         <p class="govuk-body">{{ maintenance_message }}</p>
     {% endif %}
     {% with uk_return=return_at|timezone:"Europe/London" %}
-        <p class="govuk-body">You will be able to use the service from
+        <p class="govuk-body">{{ outage_copy.planned_return_intro }}
             <time datetime="{{ uk_return|date:'c' }}">{{ uk_return|date:"f" }}{{ uk_return|date:"A"|lower }} on {{ uk_return|date:"l j F" }}<br>{{ uk_return|date:"Y" }}</time>.
         </p>
     {% endwith %}
