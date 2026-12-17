@@ -1,6 +1,10 @@
 {% load static %}
 {% if SESSION_TIMEOUT %}
-    {# Wording and layout are provisional until the approved inactivity warning design is added (CS-867 AC4). #}
+    {#
+      GOV.UK Frontend has no timeout warning component, so this follows the HMRC
+      "Service timeout" pattern: the message, a Stay signed in button and a Sign out link.
+      Replace it if an approved WebCAF design is added (CS-867 AC4).
+    #}
     <dialog class="webcaf-timeout-warning"
             id="session-timeout-warning"
             aria-labelledby="session-timeout-warning-heading"
@@ -14,13 +18,18 @@
             data-csrf-token="{{ csrf_token }}">
         <h2 class="govuk-heading-m" id="session-timeout-warning-heading">You are about to be signed out</h2>
         <p class="govuk-body" aria-hidden="true">
-            To protect your council's information, we will sign you out in
+            For your security, we will sign you out in
             <strong data-countdown>2 minutes</strong>.
         </p>
         <p class="govuk-visually-hidden" role="status" aria-live="polite" data-countdown-announcement></p>
-        <button type="button" class="govuk-button govuk-!-margin-bottom-0" data-module="govuk-button" data-continue>
-            Continue
-        </button>
+        <div class="govuk-button-group webcaf-timeout-warning__actions">
+            <button type="button" class="govuk-button" data-module="govuk-button">Stay signed in</button>
+            {# Sign out uses the same POST as the header, so it is a button that looks like a link. #}
+            <form method="post" action="{% url 'logout' %}" data-sign-out>
+                {% csrf_token %}
+                <button type="submit" class="govuk-link webcaf-timeout-warning__sign-out">Sign out</button>
+            </form>
+        </div>
     </dialog>
     <script nonce="{{ request.csp_nonce }}" src="{% static 'webcaf/js/session-timeout.js' %}" defer></script>
 {% endif %}

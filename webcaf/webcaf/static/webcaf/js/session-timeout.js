@@ -60,7 +60,7 @@
     countdown.textContent = describe(seconds)
     if (lastAnnounced === null || (announceAt.indexOf(seconds) !== -1 && seconds !== lastAnnounced)) {
       lastAnnounced = seconds
-      announcement.textContent = 'You will be signed out in ' + describe(seconds) + '.'
+      announcement.textContent = 'For your security, we will sign you out in ' + describe(seconds) + '.'
     }
     if (seconds <= 0) {
       window.clearInterval(countdownTimer)
@@ -163,7 +163,11 @@
   }
 
   // Clicks, keystrokes, scrolling and form changes in this page are recognised activity.
-  function onActivity () {
+  function onActivity (event) {
+    // Choosing Sign out in the warning is not a wish to stay signed in.
+    if (event.target instanceof Element && event.target.closest('[data-sign-out]')) {
+      return
+    }
     if (dialog.open) {
       renew()
       return

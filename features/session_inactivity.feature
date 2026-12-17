@@ -21,13 +21,19 @@ Feature: Inactivity warning, session renewal and automatic sign-out
   Scenario: Warning with a countdown after 13 minutes of inactivity
     When the session has been inactive for 13 minutes and 20 seconds
     Then the inactivity warning is shown with a countdown of less than 2 minutes
-    And the Continue button has keyboard focus
+    And the Stay signed in button has keyboard focus
 
-  Scenario: Continue renews the session and closes the warning
+  Scenario: Stay signed in renews the session and closes the warning
     When the session has been inactive for 13 minutes and 20 seconds
-    And I select Continue on the inactivity warning
+    And I select Stay signed in on the inactivity warning
     Then the inactivity warning is not shown
     And the session has its full inactivity period again
+
+  Scenario: Sign out on the warning signs me out
+    When the session has been inactive for 13 minutes and 20 seconds
+    And I select Sign out on the inactivity warning
+    Then I see the manual sign-out page
+    And the previous session no longer exists
 
   Scenario: Activity on the page renews the session
     When the session has been inactive for 10 minutes and 0 seconds

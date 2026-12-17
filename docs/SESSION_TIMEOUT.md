@@ -69,8 +69,10 @@ just by being made, and neither is cached.
   deadline can be up to that much earlier than the last keystroke. Activity outside
   WebCAF is not seen and does not renew the session.
 - **Warning.** When the warning is due the script first asks `/session/status/`, so the
-  warning and its countdown use the server's deadline. Selecting Continue, or any
-  other recognised activity, renews the session. The warning closes when the server
+  warning and its countdown use the server's deadline. It follows the HMRC "Service timeout"
+  pattern, because GOV.UK Frontend has no timeout component. Selecting Stay signed in, or any
+  other recognised activity, renews the session. Sign out in the warning is the same
+  sign-out as the header. The warning closes when the server
   confirms.
 - **Expiry.** When the countdown ends the script asks the server again. If the session
   has expired the browser goes to `/session-expired/`.

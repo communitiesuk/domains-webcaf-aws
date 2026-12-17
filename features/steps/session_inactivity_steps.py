@@ -92,14 +92,25 @@ def warning_shown(context):
     assert 0 <= left <= settings.USER_IDLE_WARNING, f"Countdown shows {text!r}"
 
 
-@then("the Continue button has keyboard focus")
-def continue_has_focus(context):
-    expect(context.page.locator(WARNING).get_by_role("button", name="Continue")).to_be_focused()
+@then("the Stay signed in button has keyboard focus")
+def stay_signed_in_has_focus(context):
+    expect(context.page.locator(WARNING).get_by_role("button", name="Stay signed in")).to_be_focused()
 
 
-@step("I select Continue on the inactivity warning")
-def select_continue(context):
-    context.page.locator(WARNING).get_by_role("button", name="Continue").click()
+@step("I select Stay signed in on the inactivity warning")
+def select_stay_signed_in(context):
+    context.page.locator(WARNING).get_by_role("button", name="Stay signed in").click()
+
+
+@step("I select Sign out on the inactivity warning")
+def select_sign_out(context):
+    context.page.locator(WARNING).get_by_role("button", name="Sign out").click()
+
+
+@then("I see the manual sign-out page")
+def manual_sign_out_page(context):
+    expect(context.page.get_by_role("heading", name="You have signed out")).to_be_visible(timeout=30000)
+    expect(context.page.locator(WARNING)).to_have_count(0)
 
 
 @step("I click on the page")
