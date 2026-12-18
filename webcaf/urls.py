@@ -20,6 +20,7 @@ from django.urls import include, path
 from django.views.generic import RedirectView, TemplateView
 from govuk_onelogin_django.views import AuthView
 
+from webcaf.service_availability import server_error
 from webcaf.webcaf.tip.views import (
     TipDetailView,
     TipIndexView,
@@ -88,7 +89,7 @@ from webcaf.webcaf.views.sections import (
     ShowSubmissionConfirmationView,
     ViewSubmittedAssessment,
 )
-from webcaf.webcaf.views.session_expired import session_expired
+from webcaf.webcaf.views.session_expired import session_expired, signed_out
 from webcaf.webcaf.views.system import (
     CreateOrSkipSystemView,
     EditSystemView,
@@ -137,6 +138,8 @@ one_login_paths = (
     ],
     "one_login",
 )
+
+handler500 = server_error
 
 urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),
@@ -231,6 +234,7 @@ urlpatterns = [
     path("review/", TemplateView.as_view(template_name="assessor-index.html"), name="assessor-index"),
     path("peer-review/", TemplateView.as_view(template_name="peer-review-index.html"), name="peer-review-index"),
     path("session-expired/", session_expired, name="session-expired"),
+    path("signed-out/", signed_out, name="signed-out"),
     path(
         "authentication-error/",
         AuthenticationErrorView.as_view(),

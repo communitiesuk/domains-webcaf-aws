@@ -194,6 +194,7 @@ class TestEveryProtectedRouteAndMethod(AdminSessionBoundaryTest):
         "/oidc/",
         "/logout/",
         "/session-expired/",
+        "/signed-out/",
         "/authentication-error/",
         "/public/",
     )

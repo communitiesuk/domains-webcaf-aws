@@ -53,7 +53,7 @@
 
 </head>
 <body class="govuk-template__body govuk-template__body--rebranded">
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{% if outage_csp_nonce %}{{ outage_csp_nonce }}{% else %}{{ request.csp_nonce }}{% endif %}">
     document.body.className += ' js-enabled' + ('noModule' in HTMLScriptElement.prototype ? ' govuk-frontend-supported' : '');
 </script>
 {% if GOOGLE_ANALYTICS_TYPE == "gtm" and analytics_cookie_preference == "true" %}
@@ -144,7 +144,7 @@
     <script nonce="{{ request.csp_nonce }}" src='{% static "cookies.js" %}'></script>
 {% endif %}
 
-<script type="module" defer nonce="{{ request.csp_nonce }}">
+<script type="module" defer nonce="{% if outage_csp_nonce %}{{ outage_csp_nonce }}{% else %}{{ request.csp_nonce }}{% endif %}">
     import {initAll, CharacterCount} from '{% static "govuk-frontend-5.11.1.min.js" %}'
     {#This is needed to initialise the char count for dynamically added text boxes#}
     window.init_char_count = function (element) {
