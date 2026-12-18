@@ -34,7 +34,8 @@ in `webcaf/session.py` checks it on every request:
 Signing in starts the timeout, so a session has a deadline before its first page.
 
 These requests are checked but are not activity, so they do not restart the timeout:
-HEAD and OPTIONS requests, a page that does not exist (404, such as `/favicon.ico` or an
+HEAD and OPTIONS requests, browser prefetches (`Sec-Purpose` or `Purpose: prefetch`),
+a page that does not exist (404, such as `/favicon.ico` or an
 address without its final slash), `/session/status/`, `/session-expired/`, and the
 automatic reload of a page without JavaScript (below).
 
@@ -55,8 +56,24 @@ server signs the person out if the session has expired, and otherwise shows the 
 again without extending the session. Pages left open in several tabs therefore cannot
 keep a session alive. Expiry does not change any saved data.
 
-A status request never saves the session back unless it changed it, so it cannot undo a
-renewal that was saved while it was running (`webcaf.session.SessionMiddleware`).
+## Requests at the same time
+
+Several requests, on any application instance, can use one session at once. Two rules
+keep the server's answer right:
+
+- **A deleted session stays deleted.** Django's cache sessions update a session in two
+  steps (check the key exists, then write it), so a request still running could write
+  back a session that a sign-out or the timeout had just deleted. The session engine
+  `webcaf.session_store` updates with one Valkey command, `SET ... XX`, which writes only
+  if the key still exists. The late request gets `400` and the session stays ended.
+- **A status request does not undo a renewal.** With `SESSION_SAVE_EVERY_REQUEST` every
+  response saves the session it loaded. A status request saves only if it changed the
+  session (`webcaf.session.SessionMiddleware`), so it cannot write back an older
+  activity time over a renewal saved while it was running.
+
+Two activity requests at once can still each save their own activity time, so the
+stored time can be earlier than the latest by the length of the slower request. Both
+were real activity, so the deadline is never later than it should be.
 
 ## Session addresses
 

@@ -13,12 +13,12 @@ from unittest.mock import patch
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.contrib.sessions.backends.cache import SessionStore
 from django.test import Client, override_settings
 from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
 from webcaf.session import LAST_ACTIVITY_SESSION_KEY, PENDING_SIGN_OUT_SESSION_KEY
+from webcaf.session_store import SessionStore
 from webcaf.webcaf.models import Assessment, System, UserProfile
 
 START = 1_800_000_000.0
@@ -220,18 +220,26 @@ class EnforcementTest(InactivityTestCase):
         self.assertFalse(self.signed_in(client))
 
     def test_enforcement_starts_the_timeout_at_sign_in(self):
-        """A session that is not used after signing in still expires: it has a deadline from the start."""
-        client = Client()
-        client.force_login(self.user_profile.user)
-        key = client.session.session_key
+        """No request after signing in: the first request 15 minutes later is refused."""
+        for wait, refused in ((TIMEOUT - 1, False), (TIMEOUT, True)):
+            with self.subTest(wait=wait):
+                self.at(0)
+                client = Client()
+                client.force_login(self.user_profile.user)  # the sign-in itself, as the provider callback does
+                key = client.session.session_key
+                self.assertEqual(SessionStore(session_key=key)[LAST_ACTIVITY_SESSION_KEY], START)
+                session = SessionStore(session_key=key)
+                session["current_profile_id"] = self.user_profile.id
+                session.save()  # not a request, so not activity
 
-        self.assertEqual(SessionStore(session_key=key)[LAST_ACTIVITY_SESSION_KEY], START)
-        self.at(10 * 24 * 60 * 60)
-        session = client.session
-        session["current_profile_id"] = self.user_profile.id
-        session.save()
+                self.at(wait)
+                response = client.get(self.page)
 
-        self.assertRedirects(client.get(self.page), self.expired, fetch_redirect_response=False)
+                if refused:
+                    self.assertRedirects(response, self.expired, fetch_redirect_response=False)
+                    self.assertFalse(SessionStore().exists(key))
+                else:
+                    self.assertEqual(response.status_code, 200)
 
 
 class ActivityTest(InactivityTestCase):
@@ -274,6 +282,8 @@ class ActivityTest(InactivityTestCase):
             "OPTIONS of a page": lambda: self.client.options(self.page),
             "a missing page": lambda: self.client.get("/favicon.ico"),
             "the status address without its slash": lambda: self.client.get(self.status.rstrip("/")),
+            "a browser prefetch": lambda: self.client.get(self.page, headers={"Sec-Purpose": "prefetch"}),
+            "an older browser prefetch": lambda: self.client.get(self.page, headers={"Purpose": "prefetch"}),
         }
         for name, make_request in requests.items():
             with self.subTest(request=name):
@@ -626,6 +636,59 @@ class SecurityTest(InactivityTestCase):
         self.assertEqual(response.json(), {"active": False, "reason": "signed-out"})
         self.assertFalse(self.signed_in(stale))
         self.assertRedirects(stale.get(self.page), reverse(settings.LOGIN_URL), fetch_redirect_response=False)
+
+    def test_security_session_ended_between_the_renewals_check_and_write_stays_ended(self):
+        """
+        The sign-out lands at the last moment: after the renewal has decided to save, just
+        before the write reaches the store. The deleted session must not be written back.
+        """
+        import redis
+
+        self.sign_in()
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+        original_set = redis.Redis.set
+        signed_out = []
+
+        def sign_out_just_before_the_write(client, name, value, *args, **kwargs):
+            key = name.decode() if isinstance(name, bytes) else str(name)
+            if not signed_out and cookie in key:
+                signed_out.append(True)
+                with patch("webcaf.webcaf.views.general.provider_logout_url", return_value=None):
+                    self.client.post(reverse("logout"))
+            return original_set(client, name, value, *args, **kwargs)
+
+        racing = Client(raise_request_exception=False)
+        racing.cookies[settings.SESSION_COOKIE_NAME] = cookie
+        self.at(600)
+        with patch.object(redis.Redis, "set", autospec=True, side_effect=sign_out_just_before_the_write):
+            response = racing.post(self.renew)
+
+        self.assertTrue(signed_out)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(SessionStore().exists(cookie))
+        after = Client()
+        after.cookies[settings.SESSION_COOKIE_NAME] = cookie
+        self.assertEqual(after.get(self.status).json(), {"active": False, "reason": "signed-out"})
+        self.assert_sent_to_sign_in(after.get(self.page))
+
+    def test_security_session_ended_by_the_timeout_during_a_page_request_stays_ended(self):
+        """Another instance ends the timed-out session while a page request is still running."""
+        self.sign_in()
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+
+        def other_instance_ends_it(*args, **kwargs):
+            SessionStore(session_key=cookie).delete()
+            from django.http import HttpResponse
+
+            return HttpResponse("ok")
+
+        self.at(600)
+        racing = Client(raise_request_exception=False)
+        racing.cookies[settings.SESSION_COOKIE_NAME] = cookie
+        with patch("webcaf.webcaf.views.general.Index.get", side_effect=other_instance_ends_it):
+            racing.get("/")
+
+        self.assertFalse(SessionStore().exists(cookie))
 
     def test_security_session_ended_while_a_renewal_is_in_flight_stays_ended(self):
         self.sign_in()

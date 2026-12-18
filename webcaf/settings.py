@@ -163,7 +163,8 @@ CACHES = {
     }
 }
 
-SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+# Django's cache sessions, except that an update cannot bring back a deleted session.
+SESSION_ENGINE = "webcaf.session_store"
 SESSION_CACHE_ALIAS = "default"
 
 # Static files (CSS, JavaScript, Images)

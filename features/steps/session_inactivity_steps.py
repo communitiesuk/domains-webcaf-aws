@@ -20,9 +20,8 @@ def tabs(context):
 
 def move_last_activity_back(context, seconds):
     """Make the session as old as if nothing had happened for this long."""
-    from django.contrib.sessions.backends.cache import SessionStore
-
     from webcaf.session import LAST_ACTIVITY_SESSION_KEY
+    from webcaf.session_store import SessionStore
 
     key = session_key(context)
     context.previous_session_key = key
@@ -39,9 +38,8 @@ def move_last_activity_back(context, seconds):
 
 
 def seconds_left(context):
-    from django.contrib.sessions.backends.cache import SessionStore
-
     from webcaf.session import LAST_ACTIVITY_SESSION_KEY
+    from webcaf.session_store import SessionStore
 
     key = session_key(context)
 
@@ -179,7 +177,7 @@ def both_tabs_signed_out(context):
 
 @then("the previous session no longer exists")
 def previous_session_is_gone(context):
-    from django.contrib.sessions.backends.cache import SessionStore
+    from webcaf.session_store import SessionStore
 
     key = context.previous_session_key
     assert not run_async_orm(lambda: SessionStore().exists(key)), "The expired session is still in the session store"

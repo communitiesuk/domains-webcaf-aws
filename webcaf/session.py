@@ -11,8 +11,8 @@ Key behaviours:
   without extending it. `session-renew` restarts the timeout itself, after the CSRF check.
 - Signing in starts the timeout, so a session never goes without a deadline.
 - Requests that are not someone using WebCAF do not restart it: HEAD and OPTIONS
-  requests, a missing page (404), and the automatic reload of a page without
-  JavaScript, which is marked with `NO_SCRIPT_RELOAD_PARAMETER`.
+  requests, browser prefetches, a missing page (404), and the automatic reload of a
+  page without JavaScript, which is marked with `NO_SCRIPT_RELOAD_PARAMETER`.
 - An expired session is never restarted. The first request made with it ends it:
   the session is deleted from the store and the browser is sent to `session-expired`.
 - Applies to every page, including the start page (`/`), so someone who
@@ -76,9 +76,15 @@ def start_timeout_at_sign_in(sender, request, user, **kwargs):
         record_activity(request)
 
 
+def is_prefetch(request):
+    """A page the browser loads in case it is wanted, before anyone has asked for it."""
+    purpose = request.headers.get("Sec-Purpose", "") or request.headers.get("Purpose", "")
+    return "prefetch" in purpose.lower() or "prerender" in purpose.lower()
+
+
 def is_recognised_activity(request):
     """Whether this request, if it succeeds, is someone using WebCAF."""
-    if request.method in NOT_ACTIVITY_METHODS:
+    if request.method in NOT_ACTIVITY_METHODS or is_prefetch(request):
         return False
     return NO_SCRIPT_RELOAD_PARAMETER not in request.GET
 
