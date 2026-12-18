@@ -7,10 +7,6 @@ x-common-application-variables: &common-application-variables
   ENVIRONMENT: 'local'
   GOOGLE_ANALYTICS_ID: GTM-TEST
   SSO_MODE: ${SSO_MODE:-internal-access}
-  # TEMPORARY for the CS-867 review: sign out after 60 seconds, warning at 30 seconds.
-  # Remove both lines before merge. Without them the timeout is 15 minutes.
-  USER_IDLE_TIMEOUT_SECONDS: "60"
-  USER_IDLE_WARNING_SECONDS: "30"
 
 x-api-base: &api-base
   platform: linux/amd64
