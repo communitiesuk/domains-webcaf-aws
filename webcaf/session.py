@@ -15,6 +15,9 @@ Key behaviours:
   page without JavaScript, which is marked with `NO_SCRIPT_RELOAD_PARAMETER`.
 - An expired session is never restarted. The first request made with it ends it:
   the session is deleted from the store and the browser is sent to `session-expired`.
+- Requests for one session can overlap. The session store (`webcaf.session_store`) keeps
+  the later activity time when two saves cross, and ends a session only if the stored
+  copy has timed out, so a renewal on another instance is never undone or ignored.
 - Applies to every page, including the start page (`/`), so someone who
   returns after the timeout always sees the automatic sign-out page, whichever
   request ended the session.
@@ -28,10 +31,11 @@ from django.contrib.sessions.middleware import SessionMiddleware as DjangoSessio
 from django.shortcuts import redirect
 from django.urls import reverse
 
+from webcaf.session_store import LAST_ACTIVITY_SESSION_KEY
+
 # Get an instance of the logger
 logger = logging.getLogger(__name__)
 
-LAST_ACTIVITY_SESSION_KEY = "last_activity"
 # Set when a timed-out session is ended, in the empty session that replaces it, until
 # the automatic sign-out page has been shown and the provider session ended.
 PENDING_SIGN_OUT_SESSION_KEY = "timed_out_sign_out"
@@ -62,8 +66,29 @@ def session_has_timed_out(request):
 
 
 def record_activity(request):
-    """Restart the timeout. Only call this for a session that has not timed out."""
+    """
+    Restart the timeout. Only call this for a session that has not timed out.
+    The session store keeps the later of this time and the stored one, so a request
+    that finishes late cannot move the deadline back.
+    """
     request.session[LAST_ACTIVITY_SESSION_KEY] = time.time()
+
+
+def end_if_timed_out(request):
+    """
+    Whether this request's session has timed out. If it has, it is deleted from the store.
+
+    The request decides from the copy it loaded, but the store deletes only if what is
+    stored has timed out too, in one step. If another request, on any instance, renewed the
+    session in between, it is not ended: this request carries on with the renewed session.
+    """
+    if not session_has_timed_out(request):
+        return False
+    delete_if_idle = getattr(request.session, "delete_if_idle_since", None)
+    if delete_if_idle is None or delete_if_idle(time.time() - idle_timeout(request)):
+        return True
+    request.session.reload()
+    return False
 
 
 def start_timeout_at_sign_in(sender, request, user, **kwargs):
@@ -121,7 +146,7 @@ class CafSessionTimeoutMiddleware:
         handled_by_view = (reverse("session-expired"), reverse("session-status"), reverse("session-renew"))
 
         if request.user.is_authenticated and request.path not in handled_by_view:
-            if session_has_timed_out(request):
+            if end_if_timed_out(request):
                 # Imported here because the view module imports this one.
                 from webcaf.webcaf.views.session_expired import end_timed_out_session
 

@@ -31,8 +31,11 @@ def move_last_activity_back(context, seconds):
 
         session = SessionStore(session_key=key)
         assert LAST_ACTIVITY_SESSION_KEY in session, "The session has no recorded activity"
-        session[LAST_ACTIVITY_SESSION_KEY] = time.time() - seconds
-        session.save()
+        data = dict(session.items())
+        data[LAST_ACTIVITY_SESSION_KEY] = time.time() - seconds
+        # Written straight to the cache: a save through the session store keeps the later
+        # activity time, so it cannot make a session older.
+        session._cache.set(session.cache_key, data, session.get_expiry_age())
 
     run_async_orm(move)
 

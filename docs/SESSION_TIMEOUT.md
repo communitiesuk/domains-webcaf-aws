@@ -58,22 +58,44 @@ keep a session alive. Expiry does not change any saved data.
 
 ## Requests at the same time
 
-Several requests, on any application instance, can use one session at once. Two rules
-keep the server's answer right:
+Several requests, on any application instance, can use one session at once. The session
+engine `webcaf.session_store` makes each update, and the timeout's delete, one Valkey
+transaction on the session's key (`WATCH`, then `MULTI ... EXEC`). If the stored session
+changes while the transaction is being prepared, it is not applied and is tried again
+from what is stored now. Four rules follow:
 
 - **A deleted session stays deleted.** Django's cache sessions update a session in two
   steps (check the key exists, then write it), so a request still running could write
-  back a session that a sign-out or the timeout had just deleted. The session engine
-  `webcaf.session_store` updates with one Valkey command, `SET ... XX`, which writes only
-  if the key still exists. The late request gets `400` and the session stays ended.
-- **A status request does not undo a renewal.** With `SESSION_SAVE_EVERY_REQUEST` every
-  response saves the session it loaded. A status request saves only if it changed the
-  session (`webcaf.session.SessionMiddleware`), so it cannot write back an older
-  activity time over a renewal saved while it was running.
+  back a session that a sign-out or the timeout had just deleted. Here the late request
+  gets `400` and the session stays ended.
+- **The inactivity deadline never moves backwards.** A save keeps the later of the stored
+  activity time and its own. A request that loaded the session before a renewal, and
+  saves after it, cannot write the older time back. This holds for every request, not
+  only the ones marked read-only.
+- **The timeout ends a session only if the stored copy has timed out.** A request decides
+  from the copy it loaded. The delete is refused if the stored session has been active
+  since, because another request renewed it in between. The request then carries on with
+  the renewed session.
+- **A status request does not save an unchanged session.** With
+  `SESSION_SAVE_EVERY_REQUEST` every response saves the session it loaded. A status
+  request saves only if it changed the session (`webcaf.session.SessionMiddleware`).
 
-Two activity requests at once can still each save their own activity time, so the
-stored time can be earlier than the latest by the length of the slower request. Both
-were real activity, so the deadline is never later than it should be.
+## What is kept after an automatic sign-out
+
+The empty session that replaces a timed-out one holds no token. It remembers only that
+the sign-out has to be finished and whether the person was staff.
+
+To end the provider session, `/session-expired/` may need the ID token of the session
+that timed out. Only that token is kept: access and refresh tokens are discarded when
+the session ends. It is stored apart from any session, under a random handle, for one
+hour (`PROVIDER_SIGN_OUT_RETENTION` in `webcaf/webcaf/views/session_expired.py`), and is
+removed as soon as it is used.
+
+| Sign-in provider | Kept after expiry | If the person returns after an hour |
+|---|---|---|
+| Internal Access | Nothing. Its sign-out needs no token. | The provider session is still ended. |
+| GOV.UK One Login | The ID token | The sign-out page is shown without the provider step. |
+| Local and dex | The ID token | The sign-out page is shown without the provider step. |
 
 ## Session addresses
 

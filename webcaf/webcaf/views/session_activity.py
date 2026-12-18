@@ -9,9 +9,9 @@ from webcaf.auth import is_administration_session
 from webcaf.session import (
     LAST_ACTIVITY_SESSION_KEY,
     PENDING_SIGN_OUT_SESSION_KEY,
+    end_if_timed_out,
     record_activity,
     seconds_remaining,
-    session_has_timed_out,
 )
 from webcaf.webcaf.views.session_expired import end_timed_out_session
 
@@ -37,7 +37,7 @@ def session_state(request):
         # A session ended by an earlier request still has its automatic sign-out to finish.
         reason = "expired" if PENDING_SIGN_OUT_SESSION_KEY in request.session else "signed-out"
         return JsonResponse({"active": False, "reason": reason}, status=401)
-    if session_has_timed_out(request):
+    if end_if_timed_out(request):
         end_timed_out_session(request)
         return JsonResponse({"active": False, "reason": "expired"}, status=401)
     if LAST_ACTIVITY_SESSION_KEY not in request.session:
@@ -71,6 +71,6 @@ def session_renew(request):
     Restart the timeout after recognised activity in the browser.
     An expired or ended session is not restarted.
     """
-    if has_main_service_session(request) and has_finished_signing_in(request) and not session_has_timed_out(request):
+    if has_main_service_session(request) and has_finished_signing_in(request) and not end_if_timed_out(request):
         record_activity(request)
     return session_state(request)

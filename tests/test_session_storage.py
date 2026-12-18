@@ -7,7 +7,7 @@ from django.contrib.sessions.models import Session
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from webcaf.session_store import SessionStore
+from webcaf.session_store import LAST_ACTIVITY_SESSION_KEY, SessionStore
 
 
 class RedisSessionStorageTest(TestCase):
@@ -85,3 +85,65 @@ class AtomicSessionUpdateTest(TestCase):
         with self.assertRaises(UpdateError):
             session.save()
         self.assertFalse(SessionStore().exists(session.session_key))
+
+    def test_update_that_finishes_late_does_not_move_the_last_activity_back(self):
+        session = self.stored_session()
+        session[LAST_ACTIVITY_SESSION_KEY] = 100.0
+        session.save()
+        slow = SessionStore(session_key=session.session_key)
+        self.assertEqual(slow[LAST_ACTIVITY_SESSION_KEY], 100.0)  # the slow request loads its copy now
+
+        # Another request renews the session and saves first.
+        renewal = SessionStore(session_key=session.session_key)
+        renewal[LAST_ACTIVITY_SESSION_KEY] = 200.0
+        renewal.save()
+        # The slow request then saves its own change, with the older time it loaded.
+        slow["test_key"] = "second"
+        slow.save()
+
+        stored = SessionStore(session_key=session.session_key)
+        self.assertEqual(stored[LAST_ACTIVITY_SESSION_KEY], 200.0)
+        self.assertEqual(stored["test_key"], "second")
+        self.assertEqual(slow[LAST_ACTIVITY_SESSION_KEY], 200.0)
+
+    def test_update_with_a_later_activity_time_is_saved(self):
+        session = self.stored_session()
+        session[LAST_ACTIVITY_SESSION_KEY] = 100.0
+        session.save()
+
+        session[LAST_ACTIVITY_SESSION_KEY] = 300.0
+        session.save()
+
+        self.assertEqual(SessionStore(session_key=session.session_key)[LAST_ACTIVITY_SESSION_KEY], 300.0)
+
+    def test_timeout_deletes_a_session_that_is_still_idle(self):
+        session = self.stored_session()
+        session[LAST_ACTIVITY_SESSION_KEY] = 100.0
+        session.save()
+
+        self.assertTrue(session.delete_if_idle_since(100.0))
+
+        self.assertFalse(SessionStore().exists(session.session_key))
+
+    def test_timeout_does_not_delete_a_session_renewed_since_it_was_loaded(self):
+        session = self.stored_session()
+        session[LAST_ACTIVITY_SESSION_KEY] = 100.0
+        session.save()
+        deciding = SessionStore(session_key=session.session_key)
+        self.assertEqual(deciding[LAST_ACTIVITY_SESSION_KEY], 100.0)  # this request loads its copy now
+
+        # Another instance renews the session after this request loaded its copy.
+        renewal = SessionStore(session_key=session.session_key)
+        renewal[LAST_ACTIVITY_SESSION_KEY] = 200.0
+        renewal.save()
+
+        self.assertFalse(deciding.delete_if_idle_since(150.0))
+        self.assertTrue(SessionStore().exists(session.session_key))
+        deciding.reload()
+        self.assertEqual(deciding[LAST_ACTIVITY_SESSION_KEY], 200.0)
+
+    def test_timeout_of_a_session_already_deleted_reports_it_gone(self):
+        session = self.stored_session()
+        SessionStore(session_key=session.session_key).delete()
+
+        self.assertTrue(session.delete_if_idle_since(100.0))

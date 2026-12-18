@@ -720,3 +720,149 @@ class SecurityTest(InactivityTestCase):
         after = Client()
         after.cookies[settings.SESSION_COOKIE_NAME] = cookie
         self.assertEqual(after.get(self.status).json(), {"active": False, "reason": "signed-out"})
+
+    def test_security_page_request_that_finishes_after_a_renewal_does_not_move_the_deadline_back(self):
+        """A slow page request loads the session, a renewal is saved, then the page request saves."""
+        from django.http import HttpResponse
+
+        self.sign_in()
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+
+        def renewed_meanwhile(*args, **kwargs):
+            self.at(730)
+            self.assertEqual(self.copy_of(cookie).post(self.renew).json()["remaining_seconds"], TIMEOUT)
+            return HttpResponse("ok")
+
+        self.at(700)
+        with patch("webcaf.webcaf.views.general.Index.get", side_effect=renewed_meanwhile):
+            self.assertEqual(self.copy_of(cookie).get("/").status_code, 200)
+
+        self.assertEqual(SessionStore(session_key=cookie)[LAST_ACTIVITY_SESSION_KEY], START + 730)
+        self.assertEqual(self.copy_of(cookie).get(self.status).json()["remaining_seconds"], TIMEOUT)
+
+    def test_security_timeout_decided_on_an_old_copy_does_not_end_a_session_renewed_meanwhile(self):
+        """
+        A request loads the session and finds it timed out. Before it can end the session,
+        another instance saves a renewal. The renewed session must not be ended.
+        """
+        requests = {
+            "a page": lambda client: client.get(self.page),
+            "a status request": lambda client: client.get(self.status),
+            "a renewal": lambda client: client.post(self.renew),
+            "the automatic sign-out page": lambda client: client.get(self.expired),
+        }
+        original = SessionStore.delete_if_idle_since
+        for name, send in requests.items():
+            with self.subTest(request=name):
+                self.at(0)
+                client = self.sign_in(Client())
+                cookie = client.cookies[settings.SESSION_COOKIE_NAME].value
+                renewed = []
+
+                def renewed_on_another_instance(store, cutoff):
+                    if not renewed:
+                        renewed.append(True)
+                        other = SessionStore(session_key=cookie)
+                        other[LAST_ACTIVITY_SESSION_KEY] = START + TIMEOUT - 1
+                        other.save()
+                    return original(store, cutoff)
+
+                self.at(TIMEOUT)
+                with patch.object(
+                    SessionStore, "delete_if_idle_since", autospec=True, side_effect=renewed_on_another_instance
+                ):
+                    response = send(client)
+
+                self.assertTrue(renewed)
+                self.assertNotEqual(response.status_code, 401)
+                self.assertTrue(SessionStore().exists(cookie))
+                self.assertTrue(self.signed_in(client))
+                self.assertGreaterEqual(
+                    SessionStore(session_key=cookie)[LAST_ACTIVITY_SESSION_KEY], START + TIMEOUT - 1
+                )
+                self.assertEqual(client.get(self.page).status_code, 200)
+
+
+@override_settings(SSO_MODE="one-login")
+class ProviderTokenRetentionTest(InactivityTestCase):
+    """After an automatic sign-out only the ID token is kept, apart from any session, for a limited time."""
+
+    TOKEN = {"access_token": "access-secret", "refresh_token": "refresh-secret", "id_token": "the-id-token"}
+
+    def expire_with_token(self):
+        from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
+
+        self.sign_in()
+        session = self.client.session
+        session[TOKEN_SESSION_KEY] = dict(self.TOKEN)
+        session.save()
+        self.at(TIMEOUT)
+        self.assertEqual(self.client.get(self.status).json()["reason"], "expired")
+        return self.client.session[PENDING_SIGN_OUT_SESSION_KEY]
+
+    def kept(self, pending):
+        from django.core.cache import caches
+
+        from webcaf.webcaf.views.session_expired import PROVIDER_SIGN_OUT_CACHE_KEY
+
+        cache = caches[settings.SESSION_CACHE_ALIAS]
+        key = PROVIDER_SIGN_OUT_CACHE_KEY.format(handle=pending["provider_sign_out"])
+        self.addCleanup(cache.delete, key)
+        return cache, key
+
+    def logout_url(self, request, post_logout_redirect_uri=None):
+        from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
+
+        return "https://provider.test/logout?id_token_hint=" + request.session[TOKEN_SESSION_KEY]["id_token"]
+
+    def test_token_retention_keeps_only_the_id_token_and_none_of_it_in_the_session(self):
+        from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
+
+        pending = self.expire_with_token()
+        cache, key = self.kept(pending)
+
+        self.assertEqual(cache.get(key), {TOKEN_SESSION_KEY: {"id_token": "the-id-token"}})
+        replacement = repr(dict(self.client.session.items()))
+        for secret in self.TOKEN.values():
+            self.assertNotIn(secret, replacement)
+        self.assertEqual(set(pending), {"at", "provider_sign_out", "staff"})
+
+    def test_token_retention_is_limited_to_the_retention_period(self):
+        from webcaf.webcaf.views.session_expired import PROVIDER_SIGN_OUT_RETENTION
+
+        cache, key = self.kept(self.expire_with_token())
+        stored_key = cache.make_and_validate_key(key)
+
+        seconds_to_live = cache._cache.get_client(stored_key).ttl(stored_key)
+
+        self.assertEqual(PROVIDER_SIGN_OUT_RETENTION, 60 * 60)
+        self.assertGreater(seconds_to_live, PROVIDER_SIGN_OUT_RETENTION - 60)
+        self.assertLessEqual(seconds_to_live, PROVIDER_SIGN_OUT_RETENTION)
+
+    def test_token_retention_id_token_is_used_once_to_end_the_provider_session(self):
+        from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
+
+        cache, key = self.kept(self.expire_with_token())
+
+        with patch("webcaf.webcaf.views.general.get_one_login_logout_url", side_effect=self.logout_url):
+            response = self.client.get(self.expired)
+
+        self.assertEqual(response.url, "https://provider.test/logout?id_token_hint=the-id-token")
+        self.assertIsNone(cache.get(key))
+        self.assertNotIn(TOKEN_SESSION_KEY, self.client.session)
+
+    def test_token_retention_after_the_period_the_page_is_shown_without_the_provider(self):
+        cache, key = self.kept(self.expire_with_token())
+        cache.delete(key)  # what the store does itself when the retention period ends
+
+        with patch("webcaf.webcaf.views.general.get_one_login_logout_url") as provider:
+            response = self.client.get(self.expired)
+
+        provider.assert_not_called()
+        self.assertContains(response, "You have been signed out")
+
+    @override_settings(SSO_MODE="internal-access")
+    def test_token_retention_keeps_nothing_for_internal_access(self):
+        pending = self.expire_with_token()
+
+        self.assertIsNone(pending["provider_sign_out"])
