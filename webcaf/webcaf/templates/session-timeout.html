@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}You have been signed out {{ block.super }}{% endblock %}
 {% block content %}
@@ -18,4 +19,8 @@
                data-module="govuk-button">Sign in again</a>
         </div>
     </div>
+{% endblock %}
+{% block extra_script %}
+    {# Other open tabs find out that the session has ended. #}
+    <script nonce="{{ request.csp_nonce }}" src="{% static 'webcaf/js/session-ended.js' %}" defer></script>
 {% endblock %}

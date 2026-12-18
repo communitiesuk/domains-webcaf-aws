@@ -92,7 +92,7 @@ class SignedInLayoutTest(BaseViewTest):
 
         response = client.get(reverse("my-account"))
 
-        self.assertContains(response, f'<form method="post" action="{reverse("logout")}">')
+        self.assertContains(response, f'<form method="post" action="{reverse("logout")}" data-sign-out>')
         self.assertContains(response, "Sign out")
 
     def test_sign_out_button_works_with_csrf_checks_on(self):
@@ -101,7 +101,7 @@ class SignedInLayoutTest(BaseViewTest):
         browser = Client(enforce_csrf_checks=True)
         browser.force_login(profile.user)
         html = browser.get(reverse("my-account")).content.decode()
-        form = re.search(r'<form method="post" action="/logout/">(.*?)</form>', html, re.S).group(1)
+        form = re.search(r'<form method="post" action="/logout/" data-sign-out>(.*?)</form>', html, re.S).group(1)
         token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', form).group(1)
 
         self.assertEqual(Client(enforce_csrf_checks=True).post(reverse("logout")).status_code, 403)

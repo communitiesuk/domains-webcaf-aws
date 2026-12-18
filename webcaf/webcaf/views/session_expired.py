@@ -1,13 +1,57 @@
+import secrets
 import time
 
 from django.conf import settings
 from django.contrib import auth
+from django.core.cache import caches
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
+from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
 
-from webcaf.session import session_has_timed_out
+from webcaf.session import PENDING_SIGN_OUT_SESSION_KEY, end_if_timed_out
 from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY, provider_logout_url
+
+# How long the ID token of a timed-out session is kept so that the automatic sign-out page
+# can end the provider session. After this the page is still shown, without the provider step.
+PROVIDER_SIGN_OUT_RETENTION = 60 * 60
+PROVIDER_SIGN_OUT_CACHE_KEY = "timed-out-provider-sign-out:{handle}"
+
+
+def provider_sign_out_data(request):
+    """
+    The least provider_logout_url needs from the session to end the provider session:
+    the ID token, and nothing for Internal Access. Access and refresh tokens are never kept.
+    """
+    if settings.SSO_MODE == "internal-access":
+        return {}
+    if settings.SSO_MODE == "one-login":
+        id_token = (request.session.get(TOKEN_SESSION_KEY) or {}).get("id_token")
+        return {TOKEN_SESSION_KEY: {"id_token": id_token}} if id_token else {}
+    id_token = request.session.get("oidc_id_token")
+    return {"oidc_id_token": id_token} if id_token else {}
+
+
+def keep_for_provider_sign_out(data):
+    """Keep the ID token outside any session, for the retention period only. Returns its handle."""
+    if not data:
+        return None
+    handle = secrets.token_urlsafe(32)
+    caches[settings.SESSION_CACHE_ALIAS].set(
+        PROVIDER_SIGN_OUT_CACHE_KEY.format(handle=handle), data, timeout=PROVIDER_SIGN_OUT_RETENTION
+    )
+    return handle
+
+
+def take_for_provider_sign_out(handle):
+    """What was kept under this handle, removed from the store. Empty once used or after the retention period."""
+    if not handle:
+        return {}
+    cache = caches[settings.SESSION_CACHE_ALIAS]
+    key = PROVIDER_SIGN_OUT_CACHE_KEY.format(handle=handle)
+    data = cache.get(key) or {}
+    cache.delete(key)
+    return data
 
 
 def sign_in_url():
@@ -32,10 +76,48 @@ def signed_out(request):
     return render(request, "signed-out.html", context={"sign_in_url": sign_in_url()})
 
 
+def end_timed_out_session(request):
+    """
+    End a timed-out session now, whatever it was asking for, so it is gone from the
+    session store at the first refused request and not only when this page is opened.
+
+    What is left is an empty, signed-out session that remembers only that the sign-out
+    has to be finished, and whether the person was staff. It holds no token. The ID token
+    the provider needs is kept apart, for PROVIDER_SIGN_OUT_RETENTION, under a random handle.
+    The provider is not contacted here, so a status request or a refused page does not
+    wait for it; this page does that when it is opened.
+    """
+    is_staff = request.user.is_staff
+    handle = None if is_staff else keep_for_provider_sign_out(provider_sign_out_data(request))
+    auth.logout(request)
+    request.session.flush()
+    request.session[PENDING_SIGN_OUT_SESSION_KEY] = {
+        "at": time.time(),
+        "provider_sign_out": handle,
+        "staff": is_staff,
+    }
+
+
+def finish_provider_sign_out(request, pending):
+    """The address that ends the provider session of a timed-out session, or None."""
+    if pending.get("staff"):
+        return None
+    provider_session = take_for_provider_sign_out(pending.get("provider_sign_out"))
+    if not provider_session and settings.SSO_MODE != "internal-access":
+        # The ID token has been used or its retention period has passed.
+        return None
+    request.session.update(provider_session)
+    try:
+        return provider_logout_url(request)
+    finally:
+        for key in provider_session:
+            request.session.pop(key, None)
+
+
 @never_cache
 def session_expired(request):
     """
-    Ends a timed-out session, then displays the automatic sign-out page.
+    Displays the automatic sign-out page, ending a timed-out session first if it is still there.
 
     The provider session is ended too, so that Sign in again is a fresh sign-in.
     The provider returns the browser to the start page, which sends it back here.
@@ -43,18 +125,22 @@ def session_expired(request):
     Someone whose session has not timed out has not been signed out, so they go
     back to where they started. A link to this page must not sign anyone out.
     """
-    is_staff = False
     if request.user.is_authenticated:
-        is_staff = request.user.is_staff
-        if not session_has_timed_out(request):
+        if not end_if_timed_out(request):
             return redirect(signed_in_home(request.user))
-        logout_url = None if is_staff else provider_logout_url(request)
-        auth.logout(request)
-        request.session.flush()
-        if logout_url:
+        end_timed_out_session(request)
+
+    is_staff = False
+    pending = request.session.pop(PENDING_SIGN_OUT_SESSION_KEY, None)
+    if pending:
+        # Internal Access needs no token, so however late the person comes back its session is
+        # still ended. Other providers need the ID token, which is kept for the retention period.
+        is_staff = pending.get("staff", False)
+        provider_url = finish_provider_sign_out(request, pending)
+        if provider_url:
             # An empty session that only remembers the automatic sign-out.
             request.session[TIMED_OUT_SESSION_KEY] = time.time()
-            return redirect(logout_url)
+            return redirect(provider_url)
 
     # Staff still return through Django Admin; its sessions are handled separately (CS-566).
     url = reverse("admin:index") if is_staff else sign_in_url()

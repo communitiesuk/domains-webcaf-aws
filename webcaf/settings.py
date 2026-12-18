@@ -115,7 +115,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "webcaf.service_availability.service_availability",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    # Django's, except that a read-only status request does not save the session back.
+    "webcaf.session.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -151,6 +152,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "webcaf.context_processors.variable_page_content",
+                "webcaf.context_processors.session_timeout",
             ],
         },
     },
@@ -192,7 +194,8 @@ CACHES = {
     }
 }
 
-SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+# Django's cache sessions, except that an update cannot bring back a deleted session.
+SESSION_ENGINE = "webcaf.session_store"
 SESSION_CACHE_ALIAS = "default"
 
 # Static files (CSS, JavaScript, Images)
@@ -572,8 +575,14 @@ if SENTRY_DSN:
         before_send_span=scrub_span_headers,
     )
 
-# sets session timeout at 90 minutes
-USER_IDLE_TIMEOUT = 90 * 60
+# Main service: sign out after 15 minutes of inactivity, and warn two minutes before.
+# Both are in seconds. Change them only when Product and Security have agreed.
+USER_IDLE_TIMEOUT = env.int("USER_IDLE_TIMEOUT_SECONDS", default=15 * 60)
+USER_IDLE_WARNING = env.int("USER_IDLE_WARNING_SECONDS", default=2 * 60)
+if not 0 < USER_IDLE_WARNING < USER_IDLE_TIMEOUT:
+    raise ImproperlyConfigured("USER_IDLE_WARNING_SECONDS must be more than 0 and less than USER_IDLE_TIMEOUT_SECONDS")
+# Django Admin staff keep the 90 minutes they had; their sessions are handled separately (CS-566).
+ADMIN_IDLE_TIMEOUT = 90 * 60
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
