@@ -274,7 +274,11 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         with patch(SEND, return_value=[{"id": "notification-id"}]):
             self.post()
 
-        self.assertIsNotNone(Feedback.objects.get().notified_at)
+        feedback = Feedback.objects.get()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.ACCEPTED)
+        self.assertEqual(feedback.notification_failure, "")
+        self.assertIsNotNone(feedback.notification_attempted_at)
+        self.assertEqual(feedback.notified_at, feedback.notification_attempted_at)
 
     @notify_on
     def test_notify_email_says_when_the_person_was_signed_in_and_gave_no_email(self):
@@ -303,6 +307,10 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
             logs.output,
             [f"ERROR:{LOGGER}:Feedback {feedback.pk} saved but its email to the support mailbox failed (server_error)"],
         )
+        # The failure is recorded against the feedback, not only logged.
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.FAILED)
+        self.assertEqual(feedback.notification_failure, "server_error")
+        self.assertIsNotNone(feedback.notification_attempted_at)
 
     @notify_on
     def test_notify_unexpected_error_keeps_the_feedback_and_still_confirms(self):
@@ -314,6 +322,39 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertIn("(RuntimeError)", logs.output[0])
         self.assertNotIn(TEXT, logs.output[0])
         self.assertNotIn(EMAIL, logs.output[0])
+        # Only the kind of error is recorded, never its message, which can quote the feedback.
+        feedback = Feedback.objects.get()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.FAILED)
+        self.assertEqual(feedback.notification_failure, "RuntimeError")
+
+    @notify_on
+    def test_notify_outcome_is_not_known_when_notify_accepted_the_email_but_its_reply_could_not_be_read(self):
+        """Recorded apart from a failure: the email may have gone, so sending it again could send it twice."""
+        unread_reply = NotifyError([NotifyFailure(NotifyFailureCategory.INVALID_RESPONSE, accepted=True)])
+
+        with patch(SEND, side_effect=unread_reply), self.assertLogs(LOGGER, level="ERROR") as logs:
+            response = self.post()
+
+        self.assertRedirects(response, SENT_URL)
+        feedback = Feedback.objects.get()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.UNRESOLVED)
+        self.assertEqual(feedback.notification_failure, "invalid_response")
+        self.assertIsNotNone(feedback.notification_attempted_at)
+        self.assertIsNone(feedback.notified_at)
+        self.assertIn("its reply could not be read", logs.output[0])
+
+    @notify_on
+    def test_notify_outcome_that_cannot_be_recorded_is_logged_and_still_confirms(self):
+        with (
+            patch(SEND, return_value=[{"id": "notification-id"}]),
+            patch("webcaf.webcaf.views.feedback.save_notification_outcome", side_effect=DatabaseError("update failed")),
+            self.assertLogs(LOGGER, level="ERROR") as logs,
+        ):
+            response = self.post()
+
+        self.assertRedirects(response, SENT_URL)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("notification outcome (accepted) could not be recorded (DatabaseError)", logs.output[0])
 
     @override_settings(NOTIFY_FEEDBACK_TEMPLATE_ID="")
     def test_notify_is_not_called_while_the_template_is_not_set(self):
@@ -322,7 +363,12 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
 
         self.assertRedirects(response, SENT_URL)
         send.assert_not_called()
-        self.assertIsNone(Feedback.objects.get().notified_at)
+        feedback = Feedback.objects.get()
+        self.assertIsNone(feedback.notified_at)
+        # No attempt was made, which is not the same as a failed one.
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.NOT_ATTEMPTED)
+        self.assertIsNone(feedback.notification_attempted_at)
+        self.assertEqual(feedback.notification_failure, "")
 
     @notify_on
     def test_notify_is_not_called_for_invalid_feedback(self):

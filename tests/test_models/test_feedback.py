@@ -15,6 +15,17 @@ class FeedbackModelTest(TestCase):
         self.assertIsNotNone(feedback.created_at)
         self.assertIsNone(feedback.notified_at)
 
+    def test_starts_with_no_notification_attempt_recorded(self):
+        feedback = Feedback.objects.create(text="The save button is hard to find.")
+
+        feedback.refresh_from_db()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.NOT_ATTEMPTED)
+        self.assertIsNone(feedback.notification_attempted_at)
+        self.assertEqual(feedback.notification_failure, "")
+
+    def test_notification_status_values(self):
+        self.assertEqual(set(Feedback.NotificationStatus.values), {"not_attempted", "accepted", "failed", "unresolved"})
+
     def test_stores_optional_email(self):
         feedback = Feedback.objects.create(text="Useful.", email="person@example.gov.uk")
 

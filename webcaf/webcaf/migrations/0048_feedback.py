@@ -17,6 +17,22 @@ class Migration(migrations.Migration):
                 ("email", models.EmailField(blank=True, max_length=254)),
                 ("created_at", models.DateTimeField(auto_now_add=True, db_index=True)),
                 ("notified_at", models.DateTimeField(blank=True, editable=False, null=True)),
+                (
+                    "notification_status",
+                    models.CharField(
+                        choices=[
+                            ("not_attempted", "Not attempted"),
+                            ("accepted", "Accepted by GOV.UK Notify"),
+                            ("failed", "Failed"),
+                            ("unresolved", "Outcome not known"),
+                        ],
+                        default="not_attempted",
+                        editable=False,
+                        max_length=20,
+                    ),
+                ),
+                ("notification_attempted_at", models.DateTimeField(blank=True, editable=False, null=True)),
+                ("notification_failure", models.CharField(blank=True, editable=False, max_length=100)),
             ],
             options={
                 "verbose_name": "Feedback",

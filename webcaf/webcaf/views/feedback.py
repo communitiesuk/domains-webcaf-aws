@@ -55,8 +55,34 @@ def referring_page(request: HttpRequest) -> str | None:
     return f"{parts.path}?{parts.query}" if parts.query else parts.path
 
 
+def save_notification_outcome(feedback: Feedback, status: str, failure: str) -> None:
+    now = timezone.now()
+    values = {"notification_status": status, "notification_attempted_at": now, "notification_failure": failure}
+    if status == Feedback.NotificationStatus.ACCEPTED:
+        values["notified_at"] = now
+    Feedback.objects.filter(pk=feedback.pk).update(**values)
+
+
+def record_notification_outcome(feedback: Feedback, status: str, failure: str = "") -> None:
+    """Record what happened to the email against the feedback. Never raises: the feedback is saved."""
+    try:
+        save_notification_outcome(feedback, status, failure[:100])
+    except AnyDatabaseError as error:
+        logger.error(
+            "Feedback %s: its notification outcome (%s) could not be recorded (%s)",
+            feedback.pk,
+            status,
+            type(error).__name__,
+        )
+
+
 def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
-    """Email saved feedback to the support mailbox. A failure never reaches the person."""
+    """
+    Email saved feedback to the support mailbox and record the outcome against it.
+
+    A failure never reaches the person. Until an attempt is made the feedback keeps
+    the status it was saved with, "not attempted".
+    """
     template_id = settings.NOTIFY_FEEDBACK_TEMPLATE_ID
     mailbox = settings.FEEDBACK_NOTIFY_EMAIL
     if not template_id or not mailbox:
@@ -72,10 +98,24 @@ def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
     try:
         # No retries: a retry waits inside the person's request (open point 3).
         send_notify_email([mailbox], personalisation, template_id, max_retries=0)
-        Feedback.objects.filter(pk=feedback.pk).update(notified_at=timezone.now())
     except Exception as error:
+        # Only the kind of failure is kept: an error message can quote the feedback.
         reason = ", ".join(error.categories) if isinstance(error, NotifyError) else type(error).__name__
+        if isinstance(error, NotifyError) and error.accepted_without_response_count and not error.failed_count:
+            # Notify took the email, so it may have gone. Kept apart from a failure,
+            # because sending it again could send it twice.
+            logger.error(
+                "Feedback %s saved; Notify accepted its email but its reply could not be read (%s)",
+                feedback.pk,
+                reason,
+            )
+            record_notification_outcome(feedback, Feedback.NotificationStatus.UNRESOLVED, reason)
+            return
         logger.error("Feedback %s saved but its email to the support mailbox failed (%s)", feedback.pk, reason)
+        record_notification_outcome(feedback, Feedback.NotificationStatus.FAILED, reason)
+        return
+
+    record_notification_outcome(feedback, Feedback.NotificationStatus.ACCEPTED)
 
 
 @method_decorator(never_cache, name="dispatch")
