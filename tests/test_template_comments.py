@@ -11,4 +11,6 @@ TEMPLATES = sorted((Path(__file__).resolve().parent.parent / "webcaf" / "webcaf"
 def test_template_comments_close_on_the_line_they_open(template):
     for number, line in enumerate(template.read_text().splitlines(), start=1):
         if "{#" in line:
-            assert "#}" in line[line.index("{#") :], f"{template.name}:{number} use {{% comment %}} for a longer comment"
+            assert "#}" in line[line.index("{#") :], (
+                f"{template.name}:{number} use {{% comment %}} for a longer comment"
+            )
