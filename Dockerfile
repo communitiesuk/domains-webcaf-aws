@@ -1,5 +1,7 @@
-# Use the current Amazon Linux 2023 base and refresh its RPMs at build time.
-FROM public.ecr.aws/amazonlinux/amazonlinux:2023
+# Keep the base image and RPM repository on the same Amazon Linux release.
+ARG AL2023_RELEASE=2023.12.20261217
+FROM public.ecr.aws/amazonlinux/amazonlinux:${AL2023_RELEASE}.0
+ARG AL2023_RELEASE
 
 # Production installs the runtime dependencies only. docker-compose.yml passes
 # an empty value so the local web container also gets the dev tools.
@@ -7,8 +9,8 @@ ARG UV_EXPORT_ARGS="--no-dev"
 
 ARG GOV_UK_ONE_LOGIN_PRIVATE_KEY
 
-RUN dnf -y upgrade --releasever=latest && \
-  dnf -y install --releasever=latest python3.14 python3.14-devel shadow-utils \
+RUN dnf -y upgrade --releasever="${AL2023_RELEASE}" && \
+  dnf -y install --releasever="${AL2023_RELEASE}" python3.14 python3.14-devel shadow-utils \
     pango gcc gcc-c++ zlib-devel libjpeg-devel openjpeg2-devel libffi-devel && \
   dnf clean all
 
@@ -30,7 +32,7 @@ WORKDIR /app
 # Mount uv for installation so the binary is absent from the runtime image.
 RUN --mount=type=bind,from=ghcr.io/astral-sh/uv:0.12.23,source=/uv,target=/usr/local/bin/uv \
   uv export --locked --no-emit-project ${UV_EXPORT_ARGS} -o /tmp/requirements.txt && \
-  uv pip install --system --python /usr/bin/python3.14 --no-config --require-hashes --no-cache -r /tmp/requirements.txt && \
+  uv pip install --system --python /usr/bin/python3.14 --no-config --require-hashes --no-cache-dir -r /tmp/requirements.txt && \
   rm /tmp/requirements.txt
 
 COPY manage.py /app/
