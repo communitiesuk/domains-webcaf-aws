@@ -391,7 +391,9 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertTemplateUsed(response, "500.html")
-        self.assertContains(response, "Sorry, there is a problem with the service", status_code=500)
+        # The service's error page: a service-problem message advising to try again later.
+        self.assertContains(response, "Sorry, the service is unavailable", status_code=500)
+        self.assertContains(response, "We are fixing a problem with the service. Try again later.", status_code=500)
         self.assertNotContains(response, "Thank you for your feedback", status_code=500)
         send.assert_not_called()
         self.assertEqual(logs.output, [f"ERROR:{LOGGER}:Feedback could not be saved (DatabaseError)"])

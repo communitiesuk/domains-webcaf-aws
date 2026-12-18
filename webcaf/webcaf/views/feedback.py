@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db import Error as AnyDatabaseError
 from django.db import transaction
 from django.http import HttpRequest
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse, reverse_lazy
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -17,6 +17,7 @@ from django.views.decorators.cache import never_cache
 from django.views.generic import FormView, TemplateView
 
 from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
+from webcaf.service_availability import server_error
 from webcaf.webcaf.forms.feedback import FeedbackForm
 from webcaf.webcaf.models import Feedback
 from webcaf.webcaf.notification import NotifyError, send_notify_email
@@ -154,7 +155,8 @@ class FeedbackView(FormView):
             # Handled here, not raised: an unhandled error would carry the form to Sentry.
             # Every database error, including a closed connection, which is not a DatabaseError.
             logger.error("Feedback could not be saved (%s)", type(error).__name__)
-            return render(self.request, "500.html", status=500)
+            # The service's own error page, which advises trying again later.
+            return server_error(self.request)
 
         # Saved first, so receipt does not depend on Notify.
         self.request.session[SENT_SESSION_KEY] = True
