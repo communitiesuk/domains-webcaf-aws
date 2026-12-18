@@ -122,4 +122,4 @@ just by being made, and neither is cached.
 - **Returning.** When a tab becomes visible again, is restored from the back/forward
   cache, or comes back online, it asks the server for the current state.
 
-The warning's wording and layout are provisional until the approved design is added.
+UCD agreed the HMRC pattern, its wording and its keyboard behaviour for WebCAF (CS-867 AC4).
