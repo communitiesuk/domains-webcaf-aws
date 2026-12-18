@@ -522,6 +522,15 @@ class WarningMarkupTest(InactivityTestCase):
         )
         self.assertContains(response, 'aria-labelledby="session-timeout-warning-heading"')
 
+    def test_warning_shows_no_template_comments(self):
+        self.sign_in()
+
+        content = self.client.get(self.page).content.decode()
+
+        self.assertNotIn("{#", content)
+        self.assertNotIn("#}", content)
+        self.assertNotIn("data-sign-out, so the script", content)
+
     def test_every_sign_out_form_is_marked_so_it_is_not_activity(self):
         self.sign_in()
 
