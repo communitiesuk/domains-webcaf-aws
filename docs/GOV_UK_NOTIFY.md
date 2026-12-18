@@ -33,6 +33,21 @@ The existing service journeys use these optional template settings:
 - `NOTIFY_TIP_APPROVED_TEMPLATE_ID`
 - `NOTIFY_TIP_REJECTED_TEMPLATE_ID`
 - `NOTIFY_TIP_SUBMITTED_TEMPLATE_ID`
+- `NOTIFY_FEEDBACK_TEMPLATE_ID`: the email sent to the support mailbox when someone sends feedback. Feedback is
+  saved whether or not this is set. The template receives `feedback`, `reply_email`, `submitter` and
+  `submitted_at`.
+- `FEEDBACK_NOTIFY_EMAIL`: the support mailbox that receives feedback. The default is `caf@localdigital.gov.uk`.
+
+The outcome of that first email is recorded against the feedback record, in `notification_status`:
+
+- `not_attempted`: no email was tried, because the template or the mailbox is not set.
+- `accepted`: GOV.UK Notify accepted the email. `notified_at` holds the time.
+- `failed`: the attempt failed. `notification_failure` holds the kind of failure, such as `server_error`.
+- `unresolved`: Notify accepted the email but its reply could not be read, so the email may have gone.
+
+`notification_attempted_at` holds the time of the attempt. `notification_failure` only ever holds the kind of
+failure, never an error message, because a message can quote the feedback. Nothing retries a failed email yet;
+that is CS-941.
 
 Leaving a journey template ID blank disables that notification. The test command requires both `NOTIFY_API_KEY` and
 `NOTIFY_TEST_TEMPLATE_ID`.
