@@ -3,7 +3,7 @@ import os
 
 from django.conf import settings
 
-from webcaf.session import seconds_remaining
+from webcaf.session import NO_SCRIPT_RELOAD_PARAMETER, seconds_remaining
 from webcaf.webcaf.utils.cookies import get_analytics_preference, get_google_analytics_config
 
 
@@ -46,19 +46,27 @@ def variable_page_content(request):
 def session_timeout(request):
     """
     What a main-service page needs to warn a signed-in person before the inactivity
-    timeout. Empty for signed-out people and for staff, who use Django Admin.
+    timeout. Empty for signed-out people, for staff, who use Django Admin, and for a
+    session still waiting for its 2FA code, which is not renewed.
     """
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated or user.is_staff:
         return {}
+    if settings.ENABLED_2FA and not user.is_verified():
+        return {}
     warning = settings.USER_IDLE_WARNING
+    remaining = max(0, math.ceil(seconds_remaining(request)))
+    # Without JavaScript the page reloads just after the session would expire. The reload
+    # is marked so that it is not counted as activity: several tabs cannot keep it alive.
+    reload_query = request.GET.copy()
+    reload_query[NO_SCRIPT_RELOAD_PARAMETER] = "1"
     return {
         "SESSION_TIMEOUT": {
-            "remaining_seconds": max(0, math.floor(seconds_remaining(request))),
+            "remaining_seconds": remaining,
             "warning_seconds": warning,
             # Activity in the browser is reported at most this often.
             "renew_interval_seconds": max(1, min(60, warning // 4)),
-            # Without JavaScript the page reloads just after the timeout, and the server signs the person out.
-            "reload_seconds": math.ceil(settings.USER_IDLE_TIMEOUT) + 2,
+            "reload_seconds": remaining + 2,
+            "reload_url": f"{request.path}?{reload_query.urlencode()}",
         }
     }

@@ -31,7 +31,7 @@
     {% endif %}
     <title>{% block title %} - {% service_name %} - GOV.UK{% endblock %}</title>
     {% if SESSION_TIMEOUT %}
-        <noscript><meta http-equiv="Refresh" content="{{ SESSION_TIMEOUT.reload_seconds }}"/></noscript>
+        <noscript><meta http-equiv="Refresh" content="{{ SESSION_TIMEOUT.reload_seconds }}; url={{ SESSION_TIMEOUT.reload_url }}"/></noscript>
     {% endif %}
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">

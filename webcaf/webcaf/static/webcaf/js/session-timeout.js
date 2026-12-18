@@ -17,6 +17,7 @@
   var warningMs = Number(config.warningSeconds) * 1000
   var renewIntervalMs = Number(config.renewIntervalSeconds) * 1000
   var countdown = dialog.querySelector('[data-countdown]')
+  var staySignedIn = dialog.querySelector('[data-stay-signed-in]')
   var announcement = dialog.querySelector('[data-countdown-announcement]')
   // Screen readers hear the time left at these points, not every second.
   var announceAt = [120, 60, 30, 20, 10]
@@ -29,10 +30,13 @@
   var lastRenewAt = Date.now()
   var renewing = false
   var leaving = false
+  var signingOut = false
   var lastAnnounced = null
 
   // Other tabs are only told to ask the server again. They never trust the message itself.
   var channel = 'BroadcastChannel' in window ? new BroadcastChannel('webcaf-session') : null
+  // Browsers fire a longer timer at once, so a long wait is made in steps.
+  var longestTimerMs = 2147483647
 
   function tellOtherTabs () {
     if (channel) {
@@ -58,6 +62,7 @@
   function showCountdown () {
     var seconds = secondsLeft()
     countdown.textContent = describe(seconds)
+    countdown.dataset.secondsLeft = String(seconds)
     if (lastAnnounced === null || (announceAt.indexOf(seconds) !== -1 && seconds !== lastAnnounced)) {
       lastAnnounced = seconds
       announcement.textContent = 'For your security, we will sign you out in ' + describe(seconds) + '.'
@@ -112,7 +117,7 @@
     if (untilWarning > 0) {
       closeWarning()
       // Ask the server before warning: another tab may have renewed the session.
-      warningTimer = window.setTimeout(askServer, untilWarning)
+      warningTimer = window.setTimeout(askServer, Math.min(untilWarning, longestTimerMs))
     } else {
       openWarning()
     }
@@ -143,7 +148,7 @@
   function renew () {
     window.clearTimeout(renewTimer)
     renewTimer = null
-    if (renewing || leaving) {
+    if (renewing || leaving || signingOut) {
       return
     }
     renewing = true
@@ -164,12 +169,13 @@
 
   // Clicks, keystrokes, scrolling and form changes in this page are recognised activity.
   function onActivity (event) {
-    // Choosing Sign out in the warning is not a wish to stay signed in.
-    if (event.target instanceof Element && event.target.closest('[data-sign-out]')) {
+    // Signing out is not a wish to stay signed in, wherever the Sign out button is.
+    if (signingOut || (event.target instanceof Element && event.target.closest('[data-sign-out]'))) {
       return
     }
+    // While the warning is open only Stay signed in (or Escape) renews, so the keyboard
+    // can move between Stay signed in and Sign out without closing the warning.
     if (dialog.open) {
-      renew()
       return
     }
     var wait = lastRenewAt + renewIntervalMs - Date.now()
@@ -184,9 +190,21 @@
     document.addEventListener(name, onActivity, { capture: true, passive: true })
   })
 
-  // Escape is a keystroke, so it renews. The warning closes when the server confirms.
+  // Once a sign-out is on its way, nothing in this page may renew the session.
+  document.addEventListener('submit', function (event) {
+    if (event.target instanceof Element && event.target.closest('[data-sign-out]')) {
+      signingOut = true
+      window.clearTimeout(renewTimer)
+      renewTimer = null
+    }
+  }, true)
+
+  staySignedIn.addEventListener('click', renew)
+
+  // Escape closes a dialog, so it means stay signed in. The warning closes when the server confirms.
   dialog.addEventListener('cancel', function (event) {
     event.preventDefault()
+    renew()
   })
 
   // Timers do not run while a device sleeps or a tab is frozen, so ask again on return.
@@ -210,4 +228,6 @@
     remaining_seconds: Number(config.remainingSeconds),
     warning_seconds: Number(config.warningSeconds)
   })
+  // Opening this page renewed the session on the server, so other tabs ask again.
+  tellOtherTabs()
 })()

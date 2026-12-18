@@ -92,6 +92,32 @@ def warning_shown(context):
     assert 0 <= left <= settings.USER_IDLE_WARNING, f"Countdown shows {text!r}"
 
 
+@then("the countdown matches the time the server has left")
+def countdown_matches_server(context):
+    # The page shows whole minutes above one minute, so compare the exact seconds it counts down from.
+    shown = int(context.page.locator(WARNING).locator("[data-countdown]").get_attribute("data-seconds-left"))
+    server = seconds_left(context)
+    assert abs(shown - server) <= 3, f"The countdown shows {shown} seconds; the server has {server:.0f} left"
+
+
+@step("I press Tab on the inactivity warning")
+def press_tab_on_warning(context):
+    expect(context.page.locator(WARNING)).to_be_visible()
+    context.page.keyboard.press("Tab")
+
+
+@then("the Sign out button on the warning has keyboard focus")
+def sign_out_has_focus(context):
+    expect(context.page.locator(WARNING).get_by_role("button", name="Sign out")).to_be_focused()
+
+
+@then("the inactivity warning is still shown")
+def warning_still_shown(context):
+    # Give a renewal that should not happen time to arrive and close the warning.
+    context.page.wait_for_timeout(2000)
+    expect(context.page.locator(WARNING)).to_be_visible()
+
+
 @then("the Stay signed in button has keyboard focus")
 def stay_signed_in_has_focus(context):
     expect(context.page.locator(WARNING).get_by_role("button", name="Stay signed in")).to_be_focused()
@@ -182,9 +208,22 @@ def warning_in_both_tabs(context):
         expect(page.locator(WARNING)).to_be_visible()
 
 
-@when("I press a key in the second tab")
-def press_key_in_second_tab(context):
-    context.other_tabs[0].keyboard.press("Shift")
+@when("I select Stay signed in in the second tab")
+def stay_signed_in_in_second_tab(context):
+    context.other_tabs[0].locator(WARNING).get_by_role("button", name="Stay signed in").click()
+
+
+@when("I select Sign out in the header of the second tab")
+def sign_out_in_second_tab_header(context):
+    context.previous_session_key = session_key(context)
+    second = context.other_tabs[0]
+    second.locator("nav").get_by_role("button", name="Sign out").click()
+    expect(second.get_by_role("heading", name="You have signed out")).to_be_visible(timeout=30000)
+
+
+@then("the first tab shows the manual sign-out page")
+def first_tab_signed_out(context):
+    manual_sign_out_page(context)
 
 
 @then("the inactivity warning is closed in both tabs")

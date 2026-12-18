@@ -31,17 +31,32 @@ in `webcaf/session.py` checks it on every request:
   automatic sign-out page.
 - Otherwise the request is recognised activity and the timeout restarts in full.
 
+Signing in starts the timeout, so a session has a deadline before its first page.
+
+These requests are checked but are not activity, so they do not restart the timeout:
+HEAD and OPTIONS requests, a page that does not exist (404, such as `/favicon.ico` or an
+address without its final slash), `/session/status/`, `/session-expired/`, and the
+automatic reload of a page without JavaScript (below).
+
 The first request made with an expired session ends it, whatever it was asking for: a
 page, a form, `/session/status/` or `/session/renew/`. It does not matter whether the
-browser follows the redirect. Later requests with the same cookie are signed out and
-are sent to sign-in, and changing the timeout setting afterwards cannot bring the
-session back. A request that was in flight when a session was deleted cannot save it
-back. Signing in starts the timeout, even before a page has been opened.
+browser follows the redirect. The empty session left behind remembers that the
+automatic sign-out is not finished, so the next page opened in that browser, however
+much later, goes to `/session-expired/`, which ends the provider session and shows the
+automatic sign-out page once. The provider is contacted only by that page, never by a
+status, renew or refused request. Changing the timeout setting afterwards cannot bring
+the session back.
 
 Nothing in this depends on JavaScript. Closing the browser, sleep, lost connectivity or
 disabled JavaScript only mean no activity is reported, so the session expires on time.
-Without JavaScript the page reloads itself two seconds after the timeout, and the
-server signs the person out. Expiry does not change any saved data.
+Without JavaScript a signed-in page reloads itself two seconds after the session would
+expire. The reload address carries `idle-check=1`, which marks it as not activity: the
+server signs the person out if the session has expired, and otherwise shows the page
+again without extending the session. Pages left open in several tabs therefore cannot
+keep a session alive. Expiry does not change any saved data.
+
+A status request never saves the session back unless it changed it, so it cannot undo a
+renewal that was saved while it was running (`webcaf.session.SessionMiddleware`).
 
 ## Session addresses
 
@@ -53,7 +68,10 @@ server signs the person out. Expiry does not change any saved data.
 Active: `200 {"active": true, "remaining_seconds": 900, "warning_seconds": 120}`.
 Not active: `401 {"active": false, "reason": "expired"}` or `"signed-out"`.
 
-A Django Admin session is answered as `"signed-out"` and is left untouched.
+A Django Admin session is answered as `"signed-out"` and is left untouched. A session
+that has been ended by the timeout, but whose automatic sign-out page has not been shown
+yet, is answered as `"expired"`. A session still waiting for its 2FA code is not renewed,
+and its pages show no warning.
 
 Both act only on the session in the request's own cookie. They return durations, not
 clock times, so the browser's clock does not matter. Neither request counts as activity
@@ -67,18 +85,23 @@ just by being made, and neither is cached.
   page are recognised activity. They are reported with `/session/renew/` at most once
   every quarter of the warning period (30 seconds by default), so the server's
   deadline can be up to that much earlier than the last keystroke. Activity outside
-  WebCAF is not seen and does not renew the session.
+  WebCAF is not seen and does not renew the session. Choosing Sign out, in the header
+  or in the warning, is not activity: every sign-out form carries `data-sign-out`, and
+  once one is submitted the page sends no more renewals.
 - **Warning.** When the warning is due the script first asks `/session/status/`, so the
   warning and its countdown use the server's deadline. It follows the HMRC "Service timeout"
-  pattern, because GOV.UK Frontend has no timeout component. Selecting Stay signed in, or any
-  other recognised activity, renews the session. Sign out in the warning is the same
-  sign-out as the header. The warning closes when the server
-  confirms.
-- **Expiry.** When the countdown ends the script asks the server again. If the session
-  has expired the browser goes to `/session-expired/`.
-- **Other tabs.** Tabs share one session. A tab that renews or leaves tells the others
-  to ask the server again; they never trust the message itself. A tab whose session
-  was signed out elsewhere goes to the sign-out confirmation page.
+  pattern, because GOV.UK Frontend has no timeout component. While it is open only Stay
+  signed in (or Escape) renews the session, so the keyboard can move between Stay signed
+  in and Sign out. Sign out in the warning is the same sign-out as the header. The
+  warning closes when the server confirms.
+- **Expiry.** When the countdown ends the script asks the server again. The server rounds
+  the time left up, so the countdown never ends before the server's deadline. If the
+  session has expired the browser goes to `/session-expired/`.
+- **Other tabs.** Tabs share one session. A tab that opens a page, renews or leaves tells
+  the others to ask the server again; they never trust the message itself. The sign-out
+  confirmation pages (`/signed-out/` and `/session-expired/`) do the same, so other tabs
+  leave signed-in content as soon as the session has ended. A tab whose session was
+  signed out elsewhere goes to the sign-out confirmation page.
 - **Returning.** When a tab becomes visible again, is restored from the back/forward
   cache, or comes back online, it asks the server for the current state.
 

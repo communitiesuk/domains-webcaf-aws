@@ -21,7 +21,14 @@ Feature: Inactivity warning, session renewal and automatic sign-out
   Scenario: Warning with a countdown after 13 minutes of inactivity
     When the session has been inactive for 13 minutes and 20 seconds
     Then the inactivity warning is shown with a countdown of less than 2 minutes
+    And the countdown matches the time the server has left
     And the Stay signed in button has keyboard focus
+
+  Scenario: The keyboard can reach Sign out without closing the warning
+    When the session has been inactive for 13 minutes and 20 seconds
+    And I press Tab on the inactivity warning
+    Then the Sign out button on the warning has keyboard focus
+    And the inactivity warning is still shown
 
   Scenario: Stay signed in renews the session and closes the warning
     When the session has been inactive for 13 minutes and 20 seconds
@@ -57,7 +64,7 @@ Feature: Inactivity warning, session renewal and automatic sign-out
     Given WebCAF is also open in a second tab
     When the session has been inactive for 13 minutes and 20 seconds
     Then the inactivity warning is shown in both tabs
-    When I press a key in the second tab
+    When I select Stay signed in in the second tab
     Then the inactivity warning is closed in both tabs
     And the session has its full inactivity period again
 
@@ -65,4 +72,10 @@ Feature: Inactivity warning, session renewal and automatic sign-out
     Given WebCAF is also open in a second tab
     When the session has been inactive for 14 minutes and 50 seconds
     Then both tabs are signed out automatically
+    And the previous session no longer exists
+
+  Scenario: Signing out in one tab signs out every tab
+    Given WebCAF is also open in a second tab
+    When I select Sign out in the header of the second tab
+    Then the first tab shows the manual sign-out page
     And the previous session no longer exists

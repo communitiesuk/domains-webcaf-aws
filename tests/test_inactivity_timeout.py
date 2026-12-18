@@ -18,8 +18,8 @@ from django.test import Client, override_settings
 from django.urls import reverse
 
 from tests.test_views.base_view_test import BaseViewTest
-from webcaf.session import LAST_ACTIVITY_SESSION_KEY
-from webcaf.webcaf.models import System, UserProfile
+from webcaf.session import LAST_ACTIVITY_SESSION_KEY, PENDING_SIGN_OUT_SESSION_KEY
+from webcaf.webcaf.models import Assessment, System, UserProfile
 
 START = 1_800_000_000.0
 TIMEOUT = 15 * 60
@@ -65,16 +65,22 @@ class InactivityTestCase(BaseViewTest):
     def assert_sent_to_sign_in(self, response):
         self.assertRedirects(response, reverse(settings.LOGIN_URL), fetch_redirect_response=False)
 
+    def assert_sign_out_is_finished_by_the_next_page(self, client):
+        """A session ended by a status request: the next page shows the automatic sign-out, once."""
+        self.assertRedirects(client.get(self.page), self.expired, fetch_redirect_response=False)
+        self.assertContains(client.get(self.expired), "You have been signed out")
+        self.assert_sent_to_sign_in(client.get(self.page))
+
 
 class SettingsTest(InactivityTestCase):
-    def test_settings_reach_the_page_so_the_warning_shows_after_thirteen_minutes(self):
+    def test_settings_reach_the_page_for_the_warning_script(self):
+        """The script warns at remaining - warning seconds. When it does is shown by the browser tests."""
         self.sign_in()
 
         response = self.client.get(self.page)
 
         self.assertContains(response, 'data-remaining-seconds="900"')
         self.assertContains(response, 'data-warning-seconds="120"')
-        self.assertEqual(response.context["SESSION_TIMEOUT"]["remaining_seconds"] - WARNING, 13 * 60)
 
     @override_settings(USER_IDLE_TIMEOUT=600, USER_IDLE_WARNING=60)
     def test_settings_can_be_changed(self):
@@ -213,6 +219,20 @@ class EnforcementTest(InactivityTestCase):
         self.assertEqual(client.get(self.status).json(), {"active": False, "reason": "expired"})
         self.assertFalse(self.signed_in(client))
 
+    def test_enforcement_starts_the_timeout_at_sign_in(self):
+        """A session that is not used after signing in still expires: it has a deadline from the start."""
+        client = Client()
+        client.force_login(self.user_profile.user)
+        key = client.session.session_key
+
+        self.assertEqual(SessionStore(session_key=key)[LAST_ACTIVITY_SESSION_KEY], START)
+        self.at(10 * 24 * 60 * 60)
+        session = client.session
+        session["current_profile_id"] = self.user_profile.id
+        session.save()
+
+        self.assertRedirects(client.get(self.page), self.expired, fetch_redirect_response=False)
+
 
 class ActivityTest(InactivityTestCase):
     def test_activity_on_a_page_restarts_the_full_timeout(self):
@@ -234,7 +254,7 @@ class ActivityTest(InactivityTestCase):
         self.at(TIMEOUT)
 
         self.assertEqual(self.client.get(self.status).json(), {"active": False, "reason": "expired"})
-        self.assert_sent_to_sign_in(self.client.get(self.page))
+        self.assert_sign_out_is_finished_by_the_next_page(self.client)
 
     def test_activity_is_not_recorded_by_a_get_of_the_renew_address(self):
         self.sign_in()
@@ -244,6 +264,21 @@ class ActivityTest(InactivityTestCase):
 
         self.assertEqual(response.status_code, 405)
         self.assertEqual(self.client.get(self.status).json()["remaining_seconds"], TIMEOUT - 600)
+
+    def test_activity_is_not_recorded_by_requests_that_are_not_someone_using_webcaf(self):
+        self.sign_in()
+
+        self.at(600)
+        requests = {
+            "HEAD of a page": lambda: self.client.head(self.page),
+            "OPTIONS of a page": lambda: self.client.options(self.page),
+            "a missing page": lambda: self.client.get("/favicon.ico"),
+            "the status address without its slash": lambda: self.client.get(self.status.rstrip("/")),
+        }
+        for name, make_request in requests.items():
+            with self.subTest(request=name):
+                make_request()
+                self.assertEqual(self.client.get(self.status).json()["remaining_seconds"], TIMEOUT - 600)
 
     def test_activity_is_not_recorded_by_the_automatic_sign_out_page(self):
         self.sign_in()
@@ -283,6 +318,37 @@ class RenewTest(InactivityTestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"active": False, "reason": "signed-out"})
 
+    def test_renew_is_not_undone_by_a_status_request_that_overlaps_it(self):
+        """The status request loads the session, a renewal is saved, then the status request finishes."""
+        from webcaf.webcaf.views import session_activity
+
+        self.sign_in()
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+        original = session_activity.session_state
+        renewed = []
+
+        def renew_meanwhile(request):
+            if not renewed:
+                renewed.append(True)
+                self.at(730)
+                self.assertEqual(self.copy_of(cookie).post(self.renew).json()["remaining_seconds"], TIMEOUT)
+            return original(request)
+
+        self.at(700)
+        with patch.object(session_activity, "session_state", side_effect=renew_meanwhile):
+            self.copy_of(cookie).get(self.status)
+
+        self.assertEqual(SessionStore(session_key=cookie)[LAST_ACTIVITY_SESSION_KEY], START + 730)
+
+    @override_settings(ENABLED_2FA=True)
+    def test_renew_does_not_extend_a_session_waiting_for_its_2fa_code(self):
+        self.client.force_login(self.user_profile.user)
+
+        self.at(600)
+        response = self.client.post(self.renew)
+
+        self.assertEqual(response.json()["remaining_seconds"], TIMEOUT - 600)
+
     def test_renew_and_status_are_not_cached(self):
         self.sign_in()
 
@@ -311,6 +377,36 @@ class AutomaticSignOutTest(InactivityTestCase):
         self.assertContains(response, "You have been signed out")
         self.assertFalse(self.signed_in())
 
+    @override_settings(
+        SSO_MODE="internal-access",
+        OIDC_OP_LOGOUT_ENDPOINT="https://example.test/sign-out",
+        OIDC_RP_CLIENT_ID="internal-access-client",
+    )
+    def test_sign_out_ended_by_a_status_request_is_finished_by_the_next_page(self):
+        """A background request ends the session; whenever the person comes back, they see the sign-out."""
+        self.sign_in()
+
+        self.at(TIMEOUT)
+        with patch("webcaf.webcaf.views.session_expired.provider_logout_url") as provider:
+            self.assertEqual(self.client.get(self.status).json()["reason"], "expired")
+        # The provider is not contacted by the status request: the page does that.
+        provider.assert_not_called()
+        self.assertIn(PENDING_SIGN_OUT_SESSION_KEY, self.client.session)
+        self.assertEqual(self.client.get(self.status).json(), {"active": False, "reason": "expired"})
+
+        pending = self.client.session[PENDING_SIGN_OUT_SESSION_KEY]
+
+        self.at(TIMEOUT + 60 * 60)
+        for page in ("/", self.page):
+            with self.subTest(page=page):
+                session = self.client.session
+                session[PENDING_SIGN_OUT_SESSION_KEY] = pending
+                session.save()
+                self.assertRedirects(self.client.get(page), self.expired, fetch_redirect_response=False)
+                response = self.client.get(self.expired)
+                self.assertEqual(response.url, "https://example.test/sign-out?to_client=internal-access-client")
+                self.assertNotIn(PENDING_SIGN_OUT_SESSION_KEY, self.client.session)
+
     def test_sign_out_leaves_nothing_to_reuse(self):
         self.sign_in()
         old_cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
@@ -331,8 +427,33 @@ class NoJavascriptTest(InactivityTestCase):
         response = self.client.get(self.page)
 
         self.assertContains(
-            response, f'<noscript><meta http-equiv="Refresh" content="{TIMEOUT + 2}"/></noscript>', html=False
+            response,
+            f'<noscript><meta http-equiv="Refresh" content="{TIMEOUT + 2}; url={self.page}?idle-check=1"/></noscript>',
+            html=False,
         )
+
+    def test_no_javascript_reload_keeps_the_page_address_and_is_not_activity(self):
+        self.sign_in()
+
+        self.at(600)
+        response = self.client.get(self.page, {"tab": "systems", "idle-check": "1"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'content="{TIMEOUT - 600 + 2}; url={self.page}?tab=systems&amp;idle-check=1"')
+        self.assertEqual(self.client.get(self.status).json()["remaining_seconds"], TIMEOUT - 600)
+
+    def test_no_javascript_tabs_left_open_do_not_keep_the_session_alive(self):
+        """Two tabs reload themselves when the session would expire; neither reload renews it."""
+        self.sign_in()
+        self.at(600)
+        self.client.get(self.page)  # the second tab is opened, which is activity
+
+        reload = {"idle-check": "1"}
+        self.at(902)  # the first tab reloads
+        self.assertEqual(self.client.get(self.page, reload).status_code, 200)
+        self.at(600 + TIMEOUT + 2)  # the second tab reloads
+        self.assertRedirects(self.client.get(self.page, reload), self.expired, fetch_redirect_response=False)
+        self.assertFalse(self.signed_in())
 
     def test_no_javascript_reload_after_the_timeout_signs_the_person_out(self):
         self.sign_in()
@@ -361,13 +482,50 @@ class NoJavascriptTest(InactivityTestCase):
 class SavedWorkTest(InactivityTestCase):
     def test_saved_work_is_unchanged_by_expiry(self):
         self.sign_in()
-        before = list(System.objects.order_by("pk").values())
+        system = System.objects.filter(organisation=self.test_organisation).first()
+        Assessment.objects.create(
+            system=system, status="draft", assessment_period="25/26", assessments_data={"saved": "answer"}
+        )
+
+        def saved_work():
+            return [list(model.objects.order_by("pk").values()) for model in (Assessment, System, UserProfile)]
+
+        before = saved_work()
 
         self.at(TIMEOUT)
         self.client.get(self.page, follow=True)
 
         self.assertFalse(self.signed_in())
-        self.assertEqual(list(System.objects.order_by("pk").values()), before)
+        self.assertEqual(saved_work(), before)
+
+
+class WarningMarkupTest(InactivityTestCase):
+    def test_warning_announces_the_countdown_to_screen_readers(self):
+        self.sign_in()
+
+        response = self.client.get(self.page)
+
+        self.assertContains(
+            response,
+            '<p class="govuk-visually-hidden" role="status" aria-live="polite" data-countdown-announcement></p>',
+            html=True,
+        )
+        self.assertContains(response, 'aria-labelledby="session-timeout-warning-heading"')
+
+    def test_every_sign_out_form_is_marked_so_it_is_not_activity(self):
+        self.sign_in()
+
+        content = self.client.get(self.page).content.decode()
+        forms = re.findall(rf'<form[^>]*action="{reverse("logout")}"[^>]*>', content)
+
+        self.assertGreaterEqual(len(forms), 2)  # the header and the warning
+        for form in forms:
+            self.assertIn("data-sign-out", form)
+
+    def test_sign_out_pages_tell_other_tabs(self):
+        for page in (reverse("signed-out"), self.expired):
+            with self.subTest(page=page):
+                self.assertContains(self.client.get(page), "webcaf/js/session-ended.js")
 
 
 class UserScopeTest(InactivityTestCase):
@@ -384,7 +542,7 @@ class UserScopeTest(InactivityTestCase):
                 self.assertEqual(client.get(self.status).json()["remaining_seconds"], 1)
                 self.at(TIMEOUT)
                 self.assertEqual(client.get(self.status).json(), {"active": False, "reason": "expired"})
-                self.assert_sent_to_sign_in(client.get(self.page))
+                self.assert_sign_out_is_finished_by_the_next_page(client)
 
     def test_user_scope_leaves_django_admin_staff_on_their_own_timeout(self):
         staff = User.objects.create_superuser("staff", "staff@example.gov.uk", "x")

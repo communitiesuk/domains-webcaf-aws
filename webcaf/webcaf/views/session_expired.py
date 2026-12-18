@@ -5,12 +5,13 @@ from django.contrib import auth
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
+from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
 
-from webcaf.session import session_has_timed_out
-from webcaf.webcaf.views.general import SIGNED_OUT_RETURN_SECONDS, TIMED_OUT_SESSION_KEY, provider_logout_url
+from webcaf.session import PENDING_SIGN_OUT_SESSION_KEY, session_has_timed_out
+from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY, provider_logout_url
 
-# Set when a timed-out session is ended, in the empty session that replaces it.
-PENDING_SIGN_OUT_SESSION_KEY = "timed_out_sign_out"
+# What provider_logout_url reads from the session to end the provider session.
+PROVIDER_SESSION_KEYS = (TOKEN_SESSION_KEY, "oidc_id_token")
 
 
 def sign_in_url():
@@ -41,13 +42,34 @@ def end_timed_out_session(request):
     session store at the first refused request and not only when this page is opened.
 
     What is left is an empty, signed-out session that remembers how to finish the
-    sign-out: the provider address to visit, and whether the person was staff.
+    sign-out: what the provider needs to end its session, and whether the person was staff.
+    The provider is not contacted here, so a status request or a refused page does not
+    wait for it; this page does that when it is opened.
     """
     is_staff = request.user.is_staff
-    logout_url = None if is_staff else provider_logout_url(request)
+    provider_session = (
+        {} if is_staff else {key: request.session[key] for key in PROVIDER_SESSION_KEYS if key in request.session}
+    )
     auth.logout(request)
     request.session.flush()
-    request.session[PENDING_SIGN_OUT_SESSION_KEY] = {"at": time.time(), "provider_url": logout_url, "staff": is_staff}
+    request.session[PENDING_SIGN_OUT_SESSION_KEY] = {
+        "at": time.time(),
+        "provider_session": provider_session,
+        "staff": is_staff,
+    }
+
+
+def finish_provider_sign_out(request, pending):
+    """The address that ends the provider session of a timed-out session, or None."""
+    if pending.get("staff"):
+        return None
+    provider_session = pending.get("provider_session") or {}
+    request.session.update(provider_session)
+    try:
+        return provider_logout_url(request)
+    finally:
+        for key in provider_session:
+            request.session.pop(key, None)
 
 
 @never_cache
@@ -68,12 +90,14 @@ def session_expired(request):
 
     is_staff = False
     pending = request.session.pop(PENDING_SIGN_OUT_SESSION_KEY, None)
-    if pending and time.time() - pending["at"] < SIGNED_OUT_RETURN_SECONDS:
-        is_staff = pending["staff"]
-        if pending["provider_url"]:
+    if pending:
+        # However late the person comes back, the provider session is still ended.
+        is_staff = pending.get("staff", False)
+        provider_url = finish_provider_sign_out(request, pending)
+        if provider_url:
             # An empty session that only remembers the automatic sign-out.
             request.session[TIMED_OUT_SESSION_KEY] = time.time()
-            return redirect(pending["provider_url"])
+            return redirect(provider_url)
 
     # Staff still return through Django Admin; its sessions are handled separately (CS-566).
     url = reverse("admin:index") if is_staff else sign_in_url()

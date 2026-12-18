@@ -23,8 +23,9 @@
         </p>
         <p class="govuk-visually-hidden" role="status" aria-live="polite" data-countdown-announcement></p>
         <div class="govuk-button-group webcaf-timeout-warning__actions">
-            <button type="button" class="govuk-button" data-module="govuk-button">Stay signed in</button>
-            {# Sign out uses the same POST as the header, so it is a button that looks like a link. #}
+            <button type="button" class="govuk-button" data-module="govuk-button" data-stay-signed-in>Stay signed in</button>
+            {# Sign out uses the same POST as the header, so it is a button that looks like a link.
+               Every sign-out form carries data-sign-out, so the script does not count it as activity. #}
             <form method="post" action="{% url 'logout' %}" data-sign-out>
                 {% csrf_token %}
                 <button type="submit" class="govuk-link webcaf-timeout-warning__sign-out">Sign out</button>
