@@ -28,8 +28,6 @@ class LogoutViewTest(TestCase):
 
         get_logout_url.side_effect = build_logout_url
 
-        response = self.client.post(reverse("logout"))
-
         response = self.client.post(reverse("logout"), secure=True, HTTP_CLOUDFRONT_FORWARDED_PROTO="https")
 
         self.assertRedirects(
