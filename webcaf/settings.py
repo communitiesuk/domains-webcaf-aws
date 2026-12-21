@@ -510,7 +510,7 @@ _csrf_origin = os.environ.get("CSRF_TRUSTED_ORIGINS")
 if _csrf_origin:
     CSRF_TRUSTED_ORIGINS = [_csrf_origin]
 else:
-    CSRF_TRUSTED_ORIGINS = ["http://localhost, "http://127.0.0.1"]
+    CSRF_TRUSTED_ORIGINS = ["http://localhost", "http://127.0.0.1"]
 
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
