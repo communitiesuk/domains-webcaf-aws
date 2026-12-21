@@ -508,12 +508,21 @@ COOKIE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 730
 # that controls X-Forwarded-Proto. See docs/GOV_UK_ONE_LOGIN.md.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Trust the X-Forwarded-Host header so Django builds absolute OIDC URIs using your public domain
+USE_X_FORWARDED_HOST = True
+
+_csrf_origin = os.environ.get("CSRF_TRUSTED_ORIGINS")
+
+if _csrf_origin:
+    CSRF_TRUSTED_ORIGINS = [_csrf_origin]
+else:
+    CSRF_TRUSTED_ORIGINS = ["http://localhost", "http://127.0.0.1"]
+
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
     CSRF_COOKIE_HTTPONLY = True
-    CSRF_TRUSTED_ORIGINS = [f"https://{os.environ.get('DOMAIN_NAME', 'localhost')}"]
-    # CSRF_FAILURE_VIEW = "webcaf.request.views.csrf_failure_view"
     SESSION_COOKIE_SECURE = True
+    # CSRF_FAILURE_VIEW = "webcaf.request.views.csrf_failure_view"
 
 # Admin site login attempt limit
 

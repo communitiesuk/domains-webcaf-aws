@@ -133,6 +133,7 @@ jobs:
             INTERNAL_ACCESS_LOGOUT_ENDPOINT=${{ vars.INTERNAL_ACCESS_LOGOUT_ENDPOINT }}
             DOMAIN_NAME=${{ vars.DOMAIN_NAME }}
             ALLOWED_HOSTS=${{ vars.ALLOWED_HOSTS }}
+            CSRF_TRUSTED_ORIGINS=${{ vars.CSRF_TRUSTED_ORIGINS }}
 
 
       - name: Deploy Amazon ECS task definition

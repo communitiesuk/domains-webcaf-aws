@@ -32,8 +32,7 @@ class AccessibilityStatementTest(TestCase):
         self.assertInHTML(f'<p class="govuk-body">{introduction}</p>', main_content)
         self.assertLess(main_content.index(introduction), main_content.index("How accessible this service is"))
         self.assertInHTML(
-            '<p class="govuk-body">If you need information in a different format, email '
-            '<a class="govuk-link" href="mailto:caf@localdigital.gov.uk">caf@localdigital.gov.uk</a>.</p>',
+            '<p class="govuk-body">If you need information in a different format, email caf@localdigital.gov.uk.</p>',
             main_content,
         )
         back_link = f'<a class="govuk-back-link" href="{reverse("index")}">Back</a>'
