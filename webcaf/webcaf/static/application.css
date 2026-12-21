@@ -451,7 +451,7 @@ main {
     color: #0b0c0c;
 }
 
-/* Inactivity warning (CS-867). Provisional until the approved design is added. */
+/* Inactivity warning (CS-867). Follows the HMRC service timeout pattern, agreed with UCD. */
 .webcaf-timeout-warning {
     border: 5px solid #0b0c0c;
     box-sizing: border-box;

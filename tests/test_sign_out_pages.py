@@ -413,6 +413,14 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(urlsplit(response.url).path, reverse(settings.LOGIN_URL))
 
+    def assert_refused_after_timeout(self, response):
+        """
+        Refused, and never signed in. For the first minute a cookie of a timed-out session is
+        sent to the automatic sign-out page, as another tab would be (CS-867); after that to sign-in.
+        """
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(urlsplit(response.url).path, (reverse("session-expired"), reverse(settings.LOGIN_URL)))
+
     def test_previous_session_refused_after_signing_out(self):
         self.sign_in()
         old_key = self.client.session.session_key
@@ -432,7 +440,8 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         time.sleep(0.3)
         self.client.get(reverse("my-account"), follow=True)
 
-        self.assert_sent_to_sign_in(self.replay(old_key))
+        self.assert_refused_after_timeout(self.replay(old_key))
+        self.assertFalse(SessionStore().exists(old_key))
         self.assert_sent_to_sign_in(self.client.get(reverse("my-account")))
 
     @override_settings(USER_IDLE_TIMEOUT=0.2)
@@ -464,7 +473,8 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         # That refusal ended the session (CS-867): it is gone from the store, not only idle.
         self.assertFalse(SessionStore().exists(old_key))
         for _ in range(3):
-            self.assert_sent_to_sign_in(self.replay(old_key))
+            self.assert_refused_after_timeout(self.replay(old_key))
+            self.assertFalse(SessionStore().exists(old_key))
         start_page = self.stale_client(old_key)
         start_page.get("/")
         self.assertNotIn("_auth_user_id", start_page.session)
@@ -472,7 +482,7 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         self.assert_sent_to_sign_in(response)
 
         self.assertFalse(System.objects.filter(name="Added with an idle session").exists())
-        self.assert_sent_to_sign_in(self.replay(old_key))
+        self.assert_refused_after_timeout(self.replay(old_key))
 
     def test_previous_session_cannot_perform_an_operation_after_signing_out(self):
         old_key = self.sign_in_as_cyber_advisor()

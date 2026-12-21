@@ -22,6 +22,9 @@ and is tried again from what is stored now. So:
 - The last activity time only moves forward: a save keeps the later of the stored time and
   its own.
 - The timeout deletes a session only if what is stored has timed out.
+
+Loading is also stricter than Django's: a store that cannot be reached is an error, not a
+missing session, so an outage does not sign anyone out.
 """
 
 from asgiref.sync import sync_to_async
@@ -41,6 +44,27 @@ def later_of(stored, own):
 
 
 class SessionStore(CacheSessionStore):
+    def load(self):
+        """
+        Load the session. Django treats any error from the cache as "no such session", which
+        during a brief store outage tells a signed-in person they are signed out and deletes
+        their cookie. An outage is not a sign-out: let it fail as a server error, and the
+        person's session is still there when the store answers again.
+        """
+        redis = self._redis()
+        if redis is None:
+            return super().load()
+        key, client, serializer = redis
+        stored = client.get(key)  # a connection error or timeout is raised, not hidden
+        if stored is not None:
+            try:
+                return serializer.loads(stored)
+            except Exception:
+                # Something that is not a session is stored under the key: treat as no session.
+                pass
+        self._session_key = None
+        return {}
+
     def _redis(self):
         """The stored key, the client that writes it and the serializer, or None without Redis/Valkey."""
         if not isinstance(self._cache, RedisCache):

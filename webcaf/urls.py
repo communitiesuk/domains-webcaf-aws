@@ -140,6 +140,9 @@ one_login_paths = (
 )
 
 handler500 = server_error
+# Error pages that are not activity, so they do not restart the inactivity timeout (CS-867).
+handler404 = "webcaf.session.page_not_found"
+handler403 = "webcaf.session.permission_denied"
 
 urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),

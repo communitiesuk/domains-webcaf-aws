@@ -37,6 +37,9 @@
   var channel = 'BroadcastChannel' in window ? new BroadcastChannel('webcaf-session') : null
   // Browsers fire a longer timer at once, so a long wait is made in steps.
   var longestTimerMs = 2147483647
+  // Requests are numbered as they are sent, so an answer that was overtaken can be told apart.
+  var requestsSent = 0
+  var newestAnswerApplied = 0
 
   function tellOtherTabs () {
     if (channel) {
@@ -128,17 +131,36 @@
     options.cache = 'no-store'
     options.headers = options.headers || {}
     options.headers.Accept = 'application/json'
+    var sent = ++requestsSent
     return window.fetch(url, options).then(function (response) {
       if (response.status !== 200 && response.status !== 401) {
         throw new Error('Unexpected response ' + response.status)
       }
       return response.json()
+    }).then(function (state) {
+      state.sent = sent
+      return state
     })
+  }
+
+  // A status answer says how things stood when it was asked for. If the answer to a later
+  // request has already been applied, such as a renewal that overtook it, it is out of date
+  // and would bring the warning back on a renewed session. "Signed out" is always final.
+  function applyStatus (state) {
+    if (state.active && state.sent < newestAnswerApplied) {
+      return
+    }
+    applyAnswer(state)
+  }
+
+  function applyAnswer (state) {
+    newestAnswerApplied = Math.max(newestAnswerApplied, state.sent)
+    apply(state)
   }
 
   function askServer () {
     window.clearTimeout(retryTimer)
-    request(config.statusUrl, { method: 'GET' }).then(apply).catch(function () {
+    request(config.statusUrl, { method: 'GET' }).then(applyStatus).catch(function () {
       // No usable answer: offline, or the session was ended by another tab mid-request.
       // The server still enforces the timeout; ask again.
       retryTimer = window.setTimeout(askServer, 2000)
@@ -156,7 +178,7 @@
     request(config.renewUrl, { method: 'POST', headers: { 'X-CSRFToken': config.csrfToken } })
       .then(function (state) {
         renewing = false
-        apply(state)
+        applyAnswer(state)
         if (state.active) {
           tellOtherTabs()
         }

@@ -584,10 +584,22 @@ if SENTRY_DSN:
         before_send_span=scrub_span_headers,
     )
 
+
 # Main service: sign out after 15 minutes of inactivity, and warn two minutes before.
 # Both are in seconds. Change them only when Product and Security have agreed.
-USER_IDLE_TIMEOUT = env.int("USER_IDLE_TIMEOUT_SECONDS", default=15 * 60)
-USER_IDLE_WARNING = env.int("USER_IDLE_WARNING_SECONDS", default=2 * 60)
+def idle_seconds(name, default):
+    """A whole number of seconds from the environment. Unset or empty means the default."""
+    value = env.str(name, default="").strip()
+    if not value:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be a whole number of seconds, not {value!r}") from None
+
+
+USER_IDLE_TIMEOUT = idle_seconds("USER_IDLE_TIMEOUT_SECONDS", default=15 * 60)
+USER_IDLE_WARNING = idle_seconds("USER_IDLE_WARNING_SECONDS", default=2 * 60)
 if not 0 < USER_IDLE_WARNING < USER_IDLE_TIMEOUT:
     raise ImproperlyConfigured("USER_IDLE_WARNING_SECONDS must be more than 0 and less than USER_IDLE_TIMEOUT_SECONDS")
 # Django Admin staff keep the 90 minutes they had; their sessions are handled separately (CS-566).

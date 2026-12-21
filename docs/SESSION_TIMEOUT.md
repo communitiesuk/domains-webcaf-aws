@@ -36,8 +36,11 @@ Signing in starts the timeout, so a session has a deadline before its first page
 These requests are checked but are not activity, so they do not restart the timeout:
 HEAD and OPTIONS requests, browser prefetches (`Sec-Purpose` or `Purpose: prefetch`),
 a page that does not exist (404, such as `/favicon.ico` or an
-address without its final slash), `/session/status/`, `/session-expired/`, and the
-automatic reload of a page without JavaScript (below).
+address without its final slash), a request that is refused (403, such as a form posted
+without its CSRF token, or 405 for a method the page does not allow), `/session/status/`,
+`/session-expired/`, and the automatic reload of a page without JavaScript (below). A
+"Page not found" or refused page is made after the activity time has been put back, so
+it shows the true time left.
 
 The first request made with an expired session ends it, whatever it was asking for: a
 page, a form, `/session/status/` or `/session/renew/`. It does not matter whether the
@@ -47,6 +50,25 @@ much later, goes to `/session-expired/`, which ends the provider session and sho
 automatic sign-out page once. The provider is contacted only by that page, never by a
 status, renew or refused request. Changing the timeout setting afterwards cannot bring
 the session back.
+
+Only a page someone opens finishes the sign-out. An icon, an image, a prefetch, an
+address that does not exist or a HEAD request leaves it for the page the person opens
+next (`Sec-Fetch-Dest` says what the browser is fetching; a request without it counts as
+a page).
+
+Every ended session is logged with its user, whichever request ended it.
+
+For one minute after a session is ended, a request that still carries its cookie is told
+the same thing: the session timed out. Another tab, or a request already on its way,
+would otherwise look like someone who never signed in, and its answer would delete the
+replacement cookie before the sign-out was finished. After a minute an old cookie is
+simply not signed in. In neither case is it signed in or able to do anything.
+
+If the session store cannot be reached, the request fails with a server error. It is not
+treated as a missing session, so a brief outage does not sign anyone out or delete their
+cookie, and the warning script asks again.
+
+A page made into a PDF carries no warning and no reload.
 
 Nothing in this depends on JavaScript. Closing the browser, sleep, lost connectivity or
 disabled JavaScript only mean no activity is reported, so the session expires on time.

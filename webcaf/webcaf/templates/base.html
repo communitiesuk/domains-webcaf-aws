@@ -30,7 +30,7 @@
         <!-- End Google Tag Manager -->
     {% endif %}
     <title>{% block title %} - {% service_name %} - GOV.UK{% endblock %}</title>
-    {% if SESSION_TIMEOUT %}
+    {% if SESSION_TIMEOUT and not pdf_printing %}
         <noscript><meta http-equiv="Refresh" content="{{ SESSION_TIMEOUT.reload_seconds }}; url={{ SESSION_TIMEOUT.reload_url }}"/></noscript>
     {% endif %}
     <meta charset="utf-8">
@@ -141,7 +141,10 @@
 {% block extra_script %}
 {% endblock %}
 
-{% include "layout/session-timeout-warning.html" %}
+{# A page made into a PDF is a document, not a signed-in page: no warning in it. #}
+{% if not pdf_printing %}
+    {% include "layout/session-timeout-warning.html" %}
+{% endif %}
 
 {% if GOOGLE_ANALYTICS_ID %}
     <script nonce="{{ request.csp_nonce }}" src='{% static "js.cookie.min.js" %}'></script>

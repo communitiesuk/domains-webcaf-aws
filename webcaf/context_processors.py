@@ -2,6 +2,7 @@ import math
 import os
 
 from django.conf import settings
+from django.utils.encoding import escape_uri_path
 
 from webcaf.session import NO_SCRIPT_RELOAD_PARAMETER, seconds_remaining
 from webcaf.webcaf.utils.cookies import get_analytics_preference, get_google_analytics_config
@@ -39,6 +40,15 @@ def variable_page_content(request):
     return context
 
 
+def reload_path(request):
+    """
+    This page's own path, safe to put in a refresh address: characters such as `?` stay
+    encoded, and it cannot start with `//`, which a browser reads as another site.
+    """
+    path = escape_uri_path(request.path)
+    return "/%2F" + path[2:] if path.startswith("//") else path
+
+
 def session_timeout(request):
     """
     What a main-service page needs to warn a signed-in person before the inactivity
@@ -63,6 +73,6 @@ def session_timeout(request):
             # Activity in the browser is reported at most this often.
             "renew_interval_seconds": max(1, min(60, warning // 4)),
             "reload_seconds": remaining + 2,
-            "reload_url": f"{request.path}?{reload_query.urlencode()}",
+            "reload_url": f"{reload_path(request)}?{reload_query.urlencode()}",
         }
     }

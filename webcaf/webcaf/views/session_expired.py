@@ -1,3 +1,4 @@
+import logging
 import secrets
 import time
 
@@ -9,8 +10,10 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from govuk_onelogin_django.utils import TOKEN_SESSION_KEY
 
-from webcaf.session import PENDING_SIGN_OUT_SESSION_KEY, end_if_timed_out
+from webcaf.session import PENDING_SIGN_OUT_SESSION_KEY, end_if_timed_out, remember_ended_session
 from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY, provider_logout_url
+
+logger = logging.getLogger(__name__)
 
 # How long the ID token of a timed-out session is kept so that the automatic sign-out page
 # can end the provider session. After this the page is still shown, without the provider step.
@@ -88,14 +91,17 @@ def end_timed_out_session(request):
     wait for it; this page does that when it is opened.
     """
     is_staff = request.user.is_staff
+    ended_session_key = request.session.session_key
+    # Logged here, so that every way a session can time out is recorded with its user:
+    # a page, a form, a status request, a renewal or the automatic sign-out page.
+    logger.info("User %s timed out. Ending the session.", request.user.pk)
     handle = None if is_staff else keep_for_provider_sign_out(provider_sign_out_data(request))
     auth.logout(request)
     request.session.flush()
-    request.session[PENDING_SIGN_OUT_SESSION_KEY] = {
-        "at": time.time(),
-        "provider_sign_out": handle,
-        "staff": is_staff,
-    }
+    pending = {"at": time.time(), "provider_sign_out": handle, "staff": is_staff}
+    request.session[PENDING_SIGN_OUT_SESSION_KEY] = pending
+    # Another tab or an overlapping request may still send the old cookie.
+    remember_ended_session(ended_session_key, pending)
 
 
 def finish_provider_sign_out(request, pending):
@@ -124,6 +130,9 @@ def session_expired(request):
 
     Someone whose session has not timed out has not been signed out, so they go
     back to where they started. A link to this page must not sign anyone out.
+
+    Only a GET finishes the sign-out. A HEAD request, which shows nobody anything, must
+    not use it up before the person has seen the page.
     """
     if request.user.is_authenticated:
         if not end_if_timed_out(request):
@@ -131,7 +140,7 @@ def session_expired(request):
         end_timed_out_session(request)
 
     is_staff = False
-    pending = request.session.pop(PENDING_SIGN_OUT_SESSION_KEY, None)
+    pending = request.session.pop(PENDING_SIGN_OUT_SESSION_KEY, None) if request.method == "GET" else None
     if pending:
         # Internal Access needs no token, so however late the person comes back its session is
         # still ended. Other providers need the ID token, which is kept for the retention period.
