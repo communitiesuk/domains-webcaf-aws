@@ -1,7 +1,7 @@
-# Keep the base image and RPM repository on the same Amazon Linux release.
-ARG AL2023_RELEASE=2023.12.20261217
-FROM public.ecr.aws/amazonlinux/amazonlinux:${AL2023_RELEASE}.0
-ARG AL2023_RELEASE
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023.12.20261217.0
+
+# Use the Amazon Linux repository release containing the patched expat RPM.
+ARG AL2023_RELEASE=2023.12.20261218
 
 # Production installs the runtime dependencies only. docker-compose.yml passes
 # an empty value so the local web container also gets the dev tools.
