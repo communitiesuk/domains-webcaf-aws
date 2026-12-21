@@ -503,7 +503,7 @@ COOKIE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 730
 
 # This is safe only while the application is reachable through a trusted proxy
 # that controls X-Forwarded-Proto. See docs/GOV_UK_ONE_LOGIN.md.
-SECURE_PROXY_SSL_HEADER = ("HTTP_CLOUDFRONT_FORWARDED_PROTO", "https")
+SECURE_PROXY_SSL_HEADER = ("CloudFront-Forwarded-Proto", "https")
 
 # Trust the X-Forwarded-Host header so Django builds absolute OIDC URIs using your public domain
 USE_X_FORWARDED_HOST = True
