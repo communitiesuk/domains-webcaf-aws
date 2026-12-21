@@ -16,6 +16,7 @@ from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.generic import FormView, TemplateView
 
+from webcaf.auth import is_administration_session
 from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
 from webcaf.service_availability import server_error
 from webcaf.webcaf.forms.feedback import FeedbackForm
@@ -86,8 +87,9 @@ def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
     """
     template_id = settings.NOTIFY_FEEDBACK_TEMPLATE_ID
     mailbox = settings.FEEDBACK_NOTIFY_EMAIL
-    if not template_id or not mailbox:
-        logger.info("Feedback %s saved; no email sent because the template or mailbox is not set", feedback.pk)
+    if not template_id or not mailbox or not settings.NOTIFY_API_KEY:
+        # No request can be made, so this is not a failed attempt.
+        logger.info("Feedback %s saved; no email sent because the template, mailbox or API key is not set", feedback.pk)
         return
 
     personalisation = {
@@ -139,6 +141,13 @@ class FeedbackView(FormView):
             request.session[RETURN_SESSION_KEY] = page
         return super().get(request, *args, **kwargs)
 
+    def post(self, request, *args, **kwargs):
+        # A new submission closes the confirmation of an earlier one until it is itself saved.
+        # Saved at once: Django does not save the session when the answer is a server error.
+        if request.session.pop(SENT_SESSION_KEY, None):
+            request.session.save()
+        return super().post(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["max_length"] = Feedback.MAX_LENGTH
@@ -177,33 +186,28 @@ class FeedbackSentView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["back_url"] = self.back_url()
+        # Always the return step: where it leads is decided when the person presses it,
+        # not now, because they can sign in or out while this page is open.
+        context["back_url"] = reverse("feedback-back")
         return context
-
-    def back_url(self) -> str:
-        """
-        Where Back to the service goes: the start page when signed out, the dashboard
-        when the originating page is not known, otherwise the return step below.
-        """
-        if not self.request.user.is_authenticated:
-            return reverse("index")
-        if self.request.session.get(RETURN_SESSION_KEY):
-            return reverse("feedback-back")
-        return reverse("my-account")
 
 
 @method_decorator(never_cache, name="dispatch")
 class FeedbackBackView(View):
     """
-    Sends the person back to the page the form was opened from.
+    Back to the service: decided by whether the person is signed in to WebCAF now.
 
-    The visit is marked in the session, so that if the page has gone or the person
-    may no longer open it, FeedbackReturnFallbackMiddleware sends them to the
+    Signed out, or holding only a Django Admin session, which cannot open WebCAF
+    pages: the start page. Signed in: the page the form was opened from, or the
+    dashboard when that is not known.
+
+    The return visit is marked in the session, so that if the page has gone or the
+    person may no longer open it, FeedbackReturnFallbackMiddleware sends them to the
     dashboard. The page itself is only ever requested once, by the person.
     """
 
     def get(self, request):
-        if not request.user.is_authenticated:
+        if not request.user.is_authenticated or is_administration_session(request):
             return redirect("index")
         page = request.session.get(RETURN_SESSION_KEY)
         # Checked when it was stored; checked again here so the redirect never leaves the site.

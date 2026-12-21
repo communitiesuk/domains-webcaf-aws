@@ -19,12 +19,20 @@ def scrub_feedback_event(event, hint):
     """
     Remove everything that can hold the feedback text or email from a Sentry event.
 
+    On every page, the query string of a feedback address in the Referer header.
     For an error on a feedback page that is the submitted form, the query string
     of the address, the local variables of each stack frame (the cleaned form
     values), the breadcrumbs, and the text of the error and of any log message,
     which can quote a value. The kind of error and where it was raised are kept.
     """
     request = event.get("request") or {}
+    # On any page: the page opened after a feedback page carries its address as the Referer.
+    headers = request.get("headers")
+    if isinstance(headers, dict):
+        for name, value in headers.items():
+            if name.lower() == "referer" and isinstance(value, str) and is_feedback_path(urlsplit(value).path):
+                headers[name] = without_query(value)
+
     address = urlsplit(request.get("url") or "")
     if not is_feedback_path(address.path):
         return event

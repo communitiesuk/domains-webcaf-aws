@@ -25,6 +25,15 @@ class FeedbackForm(forms.Form):
         error_messages={"invalid": EMAIL_FORMAT_ERROR, "max_length": EMAIL_FORMAT_ERROR},
     )
 
+    def full_clean(self):
+        super().full_clean()
+        # An address that is far too long fails the length and the format check, which
+        # share one message. Show it once.
+        errors = self._errors.get("email") if self._errors else None
+        if errors:
+            seen: set[str] = set()
+            errors.data = [error for error in errors.data if not (error.message in seen or seen.add(error.message))]
+
     def clean_feedback(self) -> str:
         text = self.cleaned_data["feedback"]
         # Browsers submit a line break as two characters; the character count

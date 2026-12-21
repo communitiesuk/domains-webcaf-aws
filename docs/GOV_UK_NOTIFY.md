@@ -40,7 +40,7 @@ The existing service journeys use these optional template settings:
 
 The outcome of that first email is recorded against the feedback record, in `notification_status`:
 
-- `not_attempted`: no email was tried, because the template or the mailbox is not set.
+- `not_attempted`: no email was tried, because the template, the mailbox or `NOTIFY_API_KEY` is not set.
 - `accepted`: GOV.UK Notify accepted the email. `notified_at` holds the time.
 - `failed`: the attempt failed. `notification_failure` holds the kind of failure, such as `server_error`.
 - `unresolved`: Notify accepted the email but its reply could not be read, so the email may have gone.

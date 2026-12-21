@@ -30,7 +30,9 @@ HELP_PAGE = "webcaf.webcaf.views.general.GetHelpView.get_context_data"
 TEXT = "The save button is hard to find."
 EMAIL = "person@example.gov.uk"
 notify_on = override_settings(
-    NOTIFY_FEEDBACK_TEMPLATE_ID="feedback-template", FEEDBACK_NOTIFY_EMAIL="support@example.gov.uk"
+    NOTIFY_FEEDBACK_TEMPLATE_ID="feedback-template",
+    FEEDBACK_NOTIFY_EMAIL="support@example.gov.uk",
+    NOTIFY_API_KEY="test-key",  # pragma: allowlist secret
 )
 
 
@@ -219,6 +221,16 @@ class FeedbackValidationTest(FeedbackTestCase):
                 self.assertContains(response, "The save button is hard to find.")
                 self.assertEqual(Feedback.objects.count(), 0)
 
+    def test_email_that_is_far_too_long_shows_its_error_once(self):
+        response = self.post(email="a" * 320 + "@example.gov.uk")
+
+        self.assert_field_error(
+            response, "id_email", "Enter an email address in the correct format, like name@example.com"
+        )
+        self.assertEqual(response.content.decode().count('id="id_email-error"'), 1)
+        self.assertEqual(response.content.decode().count('<li><a href="#id_email">'), 1)
+        self.assertEqual(Feedback.objects.count(), 0)
+
     def test_email_is_optional(self):
         response = self.post(email="")
 
@@ -371,6 +383,19 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertEqual(feedback.notification_failure, "")
 
     @notify_on
+    @override_settings(NOTIFY_API_KEY="")
+    def test_notify_is_not_attempted_without_an_api_key(self):
+        """No request can be made without the key, so it is not recorded as a failed attempt."""
+        with patch(SEND) as send:
+            response = self.post()
+
+        self.assertRedirects(response, SENT_URL)
+        send.assert_not_called()
+        feedback = Feedback.objects.get()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.NOT_ATTEMPTED)
+        self.assertIsNone(feedback.notification_attempted_at)
+
+    @notify_on
     def test_notify_is_not_called_for_invalid_feedback(self):
         with patch(SEND) as send:
             self.post(feedback="")
@@ -431,6 +456,26 @@ class FeedbackConfirmationTest(FeedbackTestCase):
         self.assertContains(response, ">Back to the service</a>")
         self.assertNotContains(response, TEXT)
 
+    def test_confirmation_page_closes_when_a_later_submission_is_invalid(self):
+        self.post()
+        self.assertEqual(self.client.get(SENT_URL).status_code, 200)
+
+        self.post(feedback="")
+
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
+    def test_confirmation_page_closes_when_a_later_submission_cannot_be_saved(self):
+        self.post()
+        self.assertEqual(self.client.get(SENT_URL).status_code, 200)
+
+        with (
+            patch.object(Feedback.objects, "create", side_effect=DatabaseError("down")),
+            self.assertLogs(LOGGER, level="ERROR"),
+        ):
+            self.post()
+
+        self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
+
     def test_confirmation_page_does_not_open_before_feedback_is_sent(self):
         self.assertRedirects(self.client.get(SENT_URL), FORM_URL)
 
@@ -460,7 +505,12 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.client.get(FORM_URL, headers=headers)
         return self.client.get(self.post().url)
 
-    def send_and_go_back(self, referrer: str):
+    def sign_in_again(self) -> User:
+        user = User.objects.get_or_create(username="later@example.gov.uk", email="later@example.gov.uk")[0]
+        self.client.force_login(user)
+        return user
+
+    def send_and_go_back(self, referrer: str | None):
         """Send feedback from a page and press Back to the service."""
         self.assertContains(self.send_from(referrer), self.back_link(BACK_URL), html=True)
         return self.client.get(BACK_URL)
@@ -582,16 +632,49 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
     def test_back_goes_to_the_start_page_when_signed_out(self):
         for referrer in [None, "http://testserver/public/help/", "http://testserver/view-systems/"]:
             with self.subTest(referrer=referrer):
-                response = self.send_from(referrer)
+                response = self.send_and_go_back(referrer)
 
-                self.assertContains(response, self.back_link("/"), html=True)
+                self.assertRedirects(response, "/", fetch_redirect_response=False)
 
     def test_back_goes_to_the_dashboard_when_signed_in_and_the_page_is_not_known(self):
         self.sign_in()
 
-        response = self.send_from(None)
+        response = self.send_and_go_back(None)
 
-        self.assertContains(response, self.back_link("/my-account/"), html=True)
+        self.assertRedirects(response, "/my-account/", fetch_redirect_response=False)
+
+    def test_back_is_decided_when_it_is_pressed_not_when_the_page_was_shown(self):
+        """AC6: return navigation follows the sign-in status at the moment Back to the service is selected."""
+        user = self.sign_in()
+        with self.subTest("signed out since the page was shown"):
+            self.send_from(None)
+            self.client.logout()
+
+            self.assertRedirects(self.client.get(BACK_URL), "/", fetch_redirect_response=False)
+
+        with self.subTest("signed out since the page was shown, with a page to return to"):
+            self.client.force_login(user)
+            self.send_from("http://testserver/public/help/")
+            self.client.logout()
+
+            self.assertRedirects(self.client.get(BACK_URL), "/", fetch_redirect_response=False)
+
+        with self.subTest("signed in since the page was shown"):
+            self.send_from(None)
+            self.sign_in_again()
+
+            self.assertRedirects(self.client.get(BACK_URL), "/my-account/", fetch_redirect_response=False)
+
+    def test_back_treats_a_django_admin_session_as_not_signed_in_to_webcaf(self):
+        """Since CS-510 a Django Admin session cannot open frontend pages, so it goes to the start page."""
+        staff = User.objects.create_user(username="staff", email="staff@example.gov.uk", is_staff=True)
+        self.client.force_login(staff, backend="django.contrib.auth.backends.ModelBackend")
+
+        for referrer in [None, "http://testserver/public/help/"]:
+            with self.subTest(referrer=referrer):
+                response = self.send_and_go_back(referrer)
+
+                self.assertRedirects(response, "/", fetch_redirect_response=False)
 
     def test_back_never_leaves_the_site_or_goes_to_a_page_that_does_not_exist(self):
         self.sign_in()
@@ -605,9 +688,9 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
             "http://testserver/no-such-page/",
         ]:
             with self.subTest(referrer=referrer):
-                response = self.send_from(referrer)
+                response = self.send_and_go_back(referrer)
 
-                self.assertContains(response, self.back_link("/my-account/"), html=True)
+                self.assertRedirects(response, "/my-account/", fetch_redirect_response=False)
 
     def test_back_keeps_the_first_page_when_the_form_is_reloaded_or_fails_validation(self):
         self.sign_in()
@@ -623,9 +706,9 @@ class FeedbackBackToTheServiceTest(FeedbackTestCase):
         self.sign_in()
         self.client.get(FORM_URL, headers={"referer": "http://testserver/view-systems/"})
 
-        response = self.send_from(None)
+        response = self.send_and_go_back(None)
 
-        self.assertContains(response, self.back_link("/my-account/"), html=True)
+        self.assertRedirects(response, "/my-account/", fetch_redirect_response=False)
 
 
 class FeedbackAbuseProtectionTest(FeedbackTestCase):
@@ -729,6 +812,28 @@ class FeedbackPrivacyTest(FeedbackTestCase):
         self.assertEqual(scrub_feedback_span(copy.deepcopy(span)), span)
         self.assertEqual(scrub_feedback_span({}), {})
 
+    def test_privacy_sentry_event_has_no_feedback_or_email_from_the_referer_header(self):
+        """The next page a person opens carries the feedback address, query string and all, as its Referer."""
+        referer = (
+            "https://webcaf.example.gov.uk/public/feedback/?feedback=The+save+button&email=person%40example.gov.uk"
+        )
+        for url in [
+            "https://webcaf.example.gov.uk/public/help/",
+            "https://webcaf.example.gov.uk/public/feedback/sent/",
+        ]:
+            for header in ["Referer", "referer"]:
+                with self.subTest(url=url, header=header):
+                    event = {"request": {"url": url, "headers": {header: referer, "Host": "webcaf.example.gov.uk"}}}
+
+                    event = scrub_feedback_event(event, {})
+
+                    self.assertNotIn("save+button", str(event))
+                    self.assertNotIn("person%40example.gov.uk", str(event))
+                    self.assertEqual(
+                        event["request"]["headers"][header], "https://webcaf.example.gov.uk/public/feedback/"
+                    )
+                    self.assertEqual(event["request"]["headers"]["Host"], "webcaf.example.gov.uk")
+
     def test_privacy_sentry_events_for_other_pages_are_left_alone(self):
         event = self.sentry_event("https://webcaf.example.gov.uk/my-account/")
 
@@ -748,6 +853,15 @@ class FeedbackPrivacyTest(FeedbackTestCase):
 
         self.assertIn("return scrub_feedback_event(event, hint)", source)
         self.assertIn("before_send=scrub_headers", source)
+        self.assertIn("return scrub_feedback_span(span)", source)
+        self.assertIn("before_send_span=scrub_span_headers", source)
+
+    def test_privacy_nothing_logged_holds_the_feedback_or_email_while_the_template_is_not_set(self):
+        with self.assertLogs(LOGGER, level="INFO") as logs:
+            self.post(email=EMAIL)
+
+        self.assertIn("no email sent", logs.output[0])
+        self.assertFalse([line for line in logs.output if TEXT in line or EMAIL in line])
 
     @notify_on
     def test_privacy_nothing_logged_for_a_submission_holds_the_feedback_or_email(self):
