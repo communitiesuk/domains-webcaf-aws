@@ -216,7 +216,7 @@ class GetHelpPageTest(BaseViewTest):
         attributes = self.link(self.client.get(reverse("help")), "Give feedback")
 
         self.assertEqual(attributes["href"], FEEDBACK_URL)
-        self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary")
+        self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary govuk-!-font-weight-bold")
         self.assertNotIn("target", attributes)
 
 
