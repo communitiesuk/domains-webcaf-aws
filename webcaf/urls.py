@@ -88,6 +88,7 @@ from webcaf.webcaf.views.sections import (
     ShowSubmissionConfirmationView,
     ViewSubmittedAssessment,
 )
+from webcaf.webcaf.views.session_activity import session_renew, session_status
 from webcaf.webcaf.views.session_expired import session_expired, signed_out
 from webcaf.webcaf.views.system import (
     CreateOrSkipSystemView,
@@ -139,6 +140,9 @@ one_login_paths = (
 )
 
 handler500 = server_error
+# Error pages that are not activity, so they do not restart the inactivity timeout (CS-867).
+handler404 = "webcaf.session.page_not_found"
+handler403 = "webcaf.session.permission_denied"
 
 urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),
@@ -230,6 +234,8 @@ urlpatterns = [
     path("peer-review/", TemplateView.as_view(template_name="peer-review-index.html"), name="peer-review-index"),
     path("session-expired/", session_expired, name="session-expired"),
     path("signed-out/", signed_out, name="signed-out"),
+    path("session/status/", session_status, name="session-status"),
+    path("session/renew/", session_renew, name="session-renew"),
     path(
         "authentication-error/",
         AuthenticationErrorView.as_view(),

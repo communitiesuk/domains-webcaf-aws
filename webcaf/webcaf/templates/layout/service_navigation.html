@@ -28,7 +28,7 @@
                             {% endif %}
                         {% endfor %}
                         <li class="govuk-service-navigation__item">
-                            <form method="post" action="{% url 'logout' %}">
+                            <form method="post" action="{% url 'logout' %}" data-sign-out>
                                 {% csrf_token %}
                                 <button class="govuk-service-navigation__link govuk-button--text" type="submit">
                                     Sign out
