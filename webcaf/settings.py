@@ -130,7 +130,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "webcaf.service_availability.service_availability",
-    "django.contrib.sessions.middleware.SessionMiddleware",
+    # Django's, except that a read-only status request does not save the session back.
+    "webcaf.session.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "webcaf.entra_admin.WebcafAuthenticationMiddleware",
@@ -143,6 +144,7 @@ MIDDLEWARE = [
     "webcaf.middleware.AssessmentNotSelectedHandlerMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "webcaf.auth.LoginRequiredMiddleware",
+    "webcaf.middleware.FeedbackReturnFallbackMiddleware",
     "webcaf.middleware.LastOrganisationCookieMiddleware",
     "webcaf.middleware.DisableCacheMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",
@@ -166,6 +168,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "webcaf.context_processors.variable_page_content",
+                "webcaf.context_processors.session_timeout",
             ],
         },
     },
@@ -207,7 +210,8 @@ CACHES = {
     }
 }
 
-SESSION_ENGINE = "django.contrib.sessions.backends.cache"
+# Django's cache sessions, except that an update cannot bring back a deleted session.
+SESSION_ENGINE = "webcaf.session_store"
 SESSION_CACHE_ALIAS = "default"
 
 # Static files (CSS, JavaScript, Images)
@@ -277,6 +281,9 @@ LOGGING = {
         "exclude_email_queries": {
             "()": "webcaf.logging_filters.ExcludeEmailQueriesFilter",
         },
+        "exclude_feedback_queries": {
+            "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -297,7 +304,7 @@ LOGGING = {
             "formatter": "verbose",
             # Child logger records bypass parent logger filters, but not the
             # emitting handler's filters. Keep application logging independent.
-            "filters": ["request_context", "exclude_email_queries"],
+            "filters": ["request_context", "exclude_email_queries", "exclude_feedback_queries"],
         },
         "discard": {
             "class": "logging.NullHandler",
@@ -312,7 +319,7 @@ LOGGING = {
         # Get SQL query logs in development
         "django.db.backends": {
             "handlers": ["database_console"],
-            "filters": ["exclude_email_queries"],
+            "filters": ["exclude_email_queries", "exclude_feedback_queries"],
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
@@ -507,6 +514,10 @@ NOTIFY_REVIEW_FINALISED_TEMPLATE_ID = env.str("NOTIFY_REVIEW_FINALISED_TEMPLATE_
 NOTIFY_TIP_APPROVED_TEMPLATE_ID = env.str("NOTIFY_TIP_APPROVED_TEMPLATE_ID", "")
 NOTIFY_TIP_REJECTED_TEMPLATE_ID = env.str("NOTIFY_TIP_REJECTED_TEMPLATE_ID", "")
 NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "")
+# Feedback is always saved. The email to the support mailbox is sent only once
+# its template ID is set.
+NOTIFY_FEEDBACK_TEMPLATE_ID = env.str("NOTIFY_FEEDBACK_TEMPLATE_ID", "")
+FEEDBACK_NOTIFY_EMAIL = env.str("FEEDBACK_NOTIFY_EMAIL", "caf@localdigital.gov.uk")
 
 if ENTRA_ADMIN_ENABLED:
     AUTHENTICATION_BACKENDS += ("webcaf.entra_admin.EntraAdminBackend",)
@@ -524,15 +535,24 @@ LOGIN_REDIRECT_URL_FAILURE = "/authentication-error/"
 COOKIE_PREFERENCE_MAX_AGE = 60 * 60 * 24 * 730
 
 # This is safe only while the application is reachable through a trusted proxy
-# that controls X-Forwarded-Proto. See docs/GOV_UK_ONE_LOGIN.md.
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# that controls the configured protocol header. The override is a request.META key.
+SECURE_PROXY_SSL_HEADER = (os.environ.get("PROXY_SSL_HEADER") or "HTTP_X_FORWARDED_PROTO", "https")
+
+# Trust the X-Forwarded-Host header so Django builds absolute OIDC URIs using your public domain
+USE_X_FORWARDED_HOST = True
+
+_csrf_origin = os.environ.get("CSRF_TRUSTED_ORIGINS")
+
+if _csrf_origin:
+    CSRF_TRUSTED_ORIGINS = [_csrf_origin]
+else:
+    CSRF_TRUSTED_ORIGINS = ["http://localhost", "http://127.0.0.1"]
 
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
     CSRF_COOKIE_HTTPONLY = True
-    CSRF_TRUSTED_ORIGINS = [f"https://{os.environ.get('DOMAIN_NAME', 'localhost')}"]
-    # CSRF_FAILURE_VIEW = "webcaf.request.views.csrf_failure_view"
     SESSION_COOKIE_SECURE = True
+    # CSRF_FAILURE_VIEW = "webcaf.request.views.csrf_failure_view"
 
 # Admin site login attempt limit
 
@@ -550,6 +570,15 @@ if SENTRY_DSN:
     from sentry_sdk.types import SamplingContext
 
     from webcaf.sentry import is_entra_callback, scrub_sentry_event, scrub_sentry_span
+    from webcaf.sentry_scrubbing import scrub_feedback_event, scrub_feedback_span
+
+    def scrub_event(event, hint):
+        event = scrub_sentry_event(event, hint)
+        return scrub_feedback_event(event, hint) if event is not None else None
+
+    def scrub_span(span, hint):
+        span = scrub_sentry_span(span, hint)
+        return scrub_feedback_span(span) if span is not None else None
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """
@@ -579,16 +608,34 @@ if SENTRY_DSN:
         dsn=SENTRY_DSN,
         environment=ENVIRONMENT,
         traces_sampler=traces_sampler,
-        before_send=scrub_sentry_event,
-        before_send_span=scrub_sentry_span,
+        before_send=scrub_event,
+        before_send_span=scrub_span,
         data_collection={
             "stack_frame_variables": False,
             "url_query_params": {"mode": "off"},
         },
     )
 
-# sets session timeout at 90 minutes
-USER_IDLE_TIMEOUT = 90 * 60
+
+# Main service: sign out after 15 minutes of inactivity, and warn two minutes before.
+# Both are in seconds. Change them only when Product and Security have agreed.
+def idle_seconds(name, default):
+    """A whole number of seconds from the environment. Unset or empty means the default."""
+    value = env.str(name, default="").strip()
+    if not value:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be a whole number of seconds, not {value!r}") from None
+
+
+USER_IDLE_TIMEOUT = idle_seconds("USER_IDLE_TIMEOUT_SECONDS", default=15 * 60)
+USER_IDLE_WARNING = idle_seconds("USER_IDLE_WARNING_SECONDS", default=2 * 60)
+if not 0 < USER_IDLE_WARNING < USER_IDLE_TIMEOUT:
+    raise ImproperlyConfigured("USER_IDLE_WARNING_SECONDS must be more than 0 and less than USER_IDLE_TIMEOUT_SECONDS")
+# Django Admin staff keep the 90 minutes they had; their sessions are handled separately (CS-566).
+ADMIN_IDLE_TIMEOUT = 90 * 60
 ENTRA_ADMIN_IDLE_TIMEOUT = 15 * 60
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
@@ -602,15 +649,14 @@ FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMEN
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
 
 # Get help page links. The guidance and webinar addresses are still to be
-# confirmed, and the feedback form is not built yet, so each one can be
-# changed per environment without a code change. A variable that is set but
-# empty counts as not set: an empty address would open the Get help page again.
+# confirmed, so each one can be changed per environment without a code change.
+# A variable that is set but empty counts as not set: an empty address would
+# open the Get help page again.
 GET_HELP_GUIDANCE_URL = (
     env.str("GET_HELP_GUIDANCE_URL", default="")
     or "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/"
 )
 GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="") or "https://www.localdigital.gov.uk/"
-GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="") or "#"
 
 # The CAF framework a new assessment starts on. WebCAF supports both
 # CAF 3.2 and CAF 4.0; this is the default, not the version of WebCAF.
