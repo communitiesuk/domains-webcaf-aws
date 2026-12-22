@@ -79,6 +79,7 @@ from webcaf.webcaf.views.assessor.review_assessment import (
     ShowReportConfirmation,
 )
 from webcaf.webcaf.views.cookies import CookieSettingsView
+from webcaf.webcaf.views.feedback import FeedbackBackView, FeedbackSentView, FeedbackView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
 from webcaf.webcaf.views.privacy import PrivacyNoticeView
@@ -219,6 +220,10 @@ urlpatterns = [
     path("public/privacy/", PrivacyNoticeView.as_view(), name="privacy"),
     path("public/help/", GetHelpView.as_view(), name="help"),
     path("public/accessibility/", AccessibilityStatementView.as_view(), name="accessibility"),
+    # Feedback is public so that people with sign-in problems can report them
+    path("public/feedback/", FeedbackView.as_view(), name="feedback"),
+    path("public/feedback/sent/", FeedbackSentView.as_view(), name="feedback-sent"),
+    path("public/feedback/back/", FeedbackBackView.as_view(), name="feedback-back"),
     path(
         "robots.txt",
         TemplateView.as_view(template_name="robots.txt", content_type="text/plain"),

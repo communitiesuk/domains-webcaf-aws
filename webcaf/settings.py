@@ -129,6 +129,7 @@ MIDDLEWARE = [
     "webcaf.middleware.AssessmentNotSelectedHandlerMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "webcaf.auth.LoginRequiredMiddleware",
+    "webcaf.middleware.FeedbackReturnFallbackMiddleware",
     "webcaf.middleware.LastOrganisationCookieMiddleware",
     "webcaf.middleware.DisableCacheMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",
@@ -265,6 +266,9 @@ LOGGING = {
         "exclude_email_queries": {
             "()": "webcaf.logging_filters.ExcludeEmailQueriesFilter",
         },
+        "exclude_feedback_queries": {
+            "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -285,7 +289,7 @@ LOGGING = {
             "formatter": "verbose",
             # Child logger records bypass parent logger filters, but not the
             # emitting handler's filters. Keep application logging independent.
-            "filters": ["request_context", "exclude_email_queries"],
+            "filters": ["request_context", "exclude_email_queries", "exclude_feedback_queries"],
         },
         "discard": {
             "class": "logging.NullHandler",
@@ -300,7 +304,7 @@ LOGGING = {
         # Get SQL query logs in development
         "django.db.backends": {
             "handlers": ["database_console"],
-            "filters": ["exclude_email_queries"],
+            "filters": ["exclude_email_queries", "exclude_feedback_queries"],
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
         },
@@ -491,6 +495,10 @@ NOTIFY_REVIEW_FINALISED_TEMPLATE_ID = env.str("NOTIFY_REVIEW_FINALISED_TEMPLATE_
 NOTIFY_TIP_APPROVED_TEMPLATE_ID = env.str("NOTIFY_TIP_APPROVED_TEMPLATE_ID", "")
 NOTIFY_TIP_REJECTED_TEMPLATE_ID = env.str("NOTIFY_TIP_REJECTED_TEMPLATE_ID", "")
 NOTIFY_TIP_SUBMITTED_TEMPLATE_ID = env.str("NOTIFY_TIP_SUBMITTED_TEMPLATE_ID", "")
+# Feedback is always saved. The email to the support mailbox is sent only once
+# its template ID is set.
+NOTIFY_FEEDBACK_TEMPLATE_ID = env.str("NOTIFY_FEEDBACK_TEMPLATE_ID", "")
+FEEDBACK_NOTIFY_EMAIL = env.str("FEEDBACK_NOTIFY_EMAIL", "caf@localdigital.gov.uk")
 
 OIDC_RP_SCOPES = env.str("OIDC_RP_SCOPES", "openid email profile")
 OIDC_RP_SIGN_ALGO = env.str("OIDC_RP_SIGN_ALGO", "RS256")
@@ -538,6 +546,8 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.types import SamplingContext
 
+    from webcaf.sentry_scrubbing import scrub_feedback_event, scrub_feedback_span
+
     def scrub_headers(event, hint):
         request = event.get("request", {})
         headers = request.get("headers", {})
@@ -550,14 +560,14 @@ if SENTRY_DSN:
         request["headers"] = headers
         event["request"] = request
 
-        return event
+        return scrub_feedback_event(event, hint)
 
     def scrub_span_headers(span, hint):
         # sentry-sdk 3 sends traces as spans and puts each request header in
         # a span attribute, so X-Cf-Key is removed here as well as from events.
         span.get("attributes", {}).pop("http.request.header.x-cf-key", None)
 
-        return span
+        return scrub_feedback_span(span)
 
     def traces_sampler(sampling_context: SamplingContext) -> float:
         """
@@ -616,15 +626,14 @@ FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMEN
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
 
 # Get help page links. The guidance and webinar addresses are still to be
-# confirmed, and the feedback form is not built yet, so each one can be
-# changed per environment without a code change. A variable that is set but
-# empty counts as not set: an empty address would open the Get help page again.
+# confirmed, so each one can be changed per environment without a code change.
+# A variable that is set but empty counts as not set: an empty address would
+# open the Get help page again.
 GET_HELP_GUIDANCE_URL = (
     env.str("GET_HELP_GUIDANCE_URL", default="")
     or "https://www.security.gov.uk/policy-and-guidance/cyber-assessment-framework-caf-for-local-government/"
 )
 GET_HELP_WEBINARS_URL = env.str("GET_HELP_WEBINARS_URL", default="") or "https://www.localdigital.gov.uk/"
-GET_HELP_FEEDBACK_URL = env.str("GET_HELP_FEEDBACK_URL", default="") or "#"
 
 # The CAF framework a new assessment starts on. WebCAF supports both
 # CAF 3.2 and CAF 4.0; this is the default, not the version of WebCAF.
