@@ -12,7 +12,7 @@
                 <h1 class="govuk-heading-xl">There is a problem signing you in</h1>
                 <p class="govuk-body">Try signing in again. If the problem continues, contact the WebCAF support team.</p>
             {% endif %}
-            <form method="post" action="{% url 'logout' %}">
+            <form method="post" action="{% url 'logout' %}" data-sign-out>
                 {% csrf_token %}
                 <button class="govuk-button" data-module="govuk-button" type="submit">Try again</button>
             </form>

@@ -7,6 +7,11 @@ class WebcafConfig(AppConfig):
     label = "webcaf"
 
     def ready(self) -> None:
+        from django.contrib.auth.signals import user_logged_in
+
+        from webcaf.session import start_timeout_at_sign_in
+
         from .frameworks import execute_routers
 
         execute_routers()
+        user_logged_in.connect(start_timeout_at_sign_in, dispatch_uid="webcaf-start-timeout-at-sign-in")

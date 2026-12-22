@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.contrib.sessions.backends.cache import SessionStore
 from django.test import Client, override_settings
 from django.urls import reverse
 
@@ -13,7 +14,8 @@ from webcaf.webcaf.models import Assessment, System, UserProfile
 from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY
 
 BUTTON = (
-    '<a href="{url}" role="button" draggable="false" class="govuk-button" data-module="govuk-button">Sign in again</a>'
+    '<a href="{url}" role="button" draggable="false" class="govuk-button govuk-!-font-weight-bold" '
+    'data-module="govuk-button">Sign in again</a>'
 )
 
 
@@ -226,7 +228,7 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
         self.assertContains(response, "You have been signed out")
         self.assertNotIn("_auth_user_id", self.client.session)
 
-    @override_settings(USER_IDLE_TIMEOUT=0.2)
+    @override_settings(ADMIN_IDLE_TIMEOUT=0.2)
     def test_staff_return_through_django_admin(self):
         staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
         self.client.force_login(staff)
@@ -244,6 +246,7 @@ class AutomaticSignOutPageTest(SignOutPagesTestCase):
     OIDC_OP_LOGOUT_ENDPOINT="https://example.test/sign-out",
     OIDC_RP_CLIENT_ID="internal-access-client",
     USER_IDLE_TIMEOUT=0.2,
+    ADMIN_IDLE_TIMEOUT=0.2,
 )
 class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
     """AC2: automatic sign-out also ends the Internal Access session, so the next sign-in is fresh."""
@@ -411,6 +414,14 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(urlsplit(response.url).path, reverse(settings.LOGIN_URL))
 
+    def assert_refused_after_timeout(self, response):
+        """
+        Refused, and never signed in. For the first minute a cookie of a timed-out session is
+        sent to the automatic sign-out page, as another tab would be (CS-867); after that to sign-in.
+        """
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(urlsplit(response.url).path, (reverse("session-expired"), reverse(settings.LOGIN_URL)))
+
     def test_previous_session_refused_after_signing_out(self):
         self.sign_in()
         old_key = self.client.session.session_key
@@ -430,7 +441,8 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         time.sleep(0.3)
         self.client.get(reverse("my-account"), follow=True)
 
-        self.assert_sent_to_sign_in(self.replay(old_key))
+        self.assert_refused_after_timeout(self.replay(old_key))
+        self.assertFalse(SessionStore().exists(old_key))
         self.assert_sent_to_sign_in(self.client.get(reverse("my-account")))
 
     @override_settings(USER_IDLE_TIMEOUT=0.2)
@@ -447,27 +459,31 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
 
     @override_settings(USER_IDLE_TIMEOUT=0.2)
     def test_previous_session_stays_refused_when_the_sign_out_page_is_never_visited(self):
-        """Refused requests do not restart the timeout, so an idle session cannot come back to life."""
+        """The first refused request ends the session, so an idle session cannot come back to life."""
         old_key = self.sign_in_as_cyber_advisor()
         # While active, the session opens a page and can perform the operation.
         self.assertEqual(self.replay(old_key).status_code, 200)
         self.create_system(self.stale_client(old_key), "Added while active")
         self.assertTrue(System.objects.filter(name="Added while active").exists())
-        last_activity = self.client.session["last_activity"]
 
         time.sleep(0.3)
 
         # The browser never follows the redirect; the same cookie keeps being used.
         expired = reverse("session-expired")
+        self.assertRedirects(self.replay(old_key), expired, fetch_redirect_response=False)
+        # That refusal ended the session (CS-867): it is gone from the store, not only idle.
+        self.assertFalse(SessionStore().exists(old_key))
         for _ in range(3):
-            self.assertRedirects(self.replay(old_key), expired, fetch_redirect_response=False)
-        self.assertRedirects(self.stale_client(old_key).get("/"), expired, fetch_redirect_response=False)
+            self.assert_refused_after_timeout(self.replay(old_key))
+            self.assertFalse(SessionStore().exists(old_key))
+        start_page = self.stale_client(old_key)
+        start_page.get("/")
+        self.assertNotIn("_auth_user_id", start_page.session)
         response = self.create_system(self.stale_client(old_key), "Added with an idle session")
-        self.assertRedirects(response, expired, fetch_redirect_response=False)
+        self.assert_sent_to_sign_in(response)
 
         self.assertFalse(System.objects.filter(name="Added with an idle session").exists())
-        self.assertEqual(self.client.session["last_activity"], last_activity)
-        self.assertRedirects(self.replay(old_key), expired, fetch_redirect_response=False)
+        self.assert_refused_after_timeout(self.replay(old_key))
 
     def test_previous_session_cannot_perform_an_operation_after_signing_out(self):
         old_key = self.sign_in_as_cyber_advisor()

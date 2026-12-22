@@ -212,9 +212,8 @@ class GetHelpPageTest(BaseViewTest):
     # AC5
     def test_give_feedback_button_goes_to_the_feedback_form(self):
         attributes = self.link(self.client.get(reverse("help")), "Give feedback")
-
         self.assertEqual(attributes["href"], reverse("feedback"))
-        self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary")
+        self.assertEqual(attributes["class"], "govuk-button govuk-button--secondary govuk-!-font-weight-bold")
         self.assertNotIn("target", attributes)
 
     def test_give_feedback_button_opens_the_form_signed_out_and_signed_in(self):

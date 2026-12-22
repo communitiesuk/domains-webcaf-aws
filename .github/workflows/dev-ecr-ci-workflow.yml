@@ -124,6 +124,8 @@ jobs:
             INTERNAL_ACCESS_LOGOUT_ENDPOINT=${{ vars.INTERNAL_ACCESS_LOGOUT_ENDPOINT }}
             DOMAIN_NAME=${{ vars.DOMAIN_NAME }}
             ALLOWED_HOSTS=${{ vars.ALLOWED_HOSTS }}
+            CSRF_TRUSTED_ORIGINS=${{ vars.CSRF_TRUSTED_ORIGINS }}
+            PROXY_SSL_HEADER=${{ vars.PROXY_SSL_HEADER }}
 
       - name: Deploy Amazon ECS task definition
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2

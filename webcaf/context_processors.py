@@ -1,5 +1,10 @@
+import math
 import os
 
+from django.conf import settings
+from django.utils.encoding import escape_uri_path
+
+from webcaf.session import NO_SCRIPT_RELOAD_PARAMETER, seconds_remaining
 from webcaf.webcaf.utils.cookies import get_analytics_preference, get_google_analytics_config
 
 
@@ -33,3 +38,41 @@ def variable_page_content(request):
     )
 
     return context
+
+
+def reload_path(request):
+    """
+    This page's own path, safe to put in a refresh address: characters such as `?` stay
+    encoded, and it cannot start with `//`, which a browser reads as another site.
+    """
+    path = escape_uri_path(request.path)
+    return "/%2F" + path[2:] if path.startswith("//") else path
+
+
+def session_timeout(request):
+    """
+    What a main-service page needs to warn a signed-in person before the inactivity
+    timeout. Empty for signed-out people, for staff, who use Django Admin, and for a
+    session still waiting for its 2FA code, which is not renewed.
+    """
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated or user.is_staff:
+        return {}
+    if settings.ENABLED_2FA and not user.is_verified():
+        return {}
+    warning = settings.USER_IDLE_WARNING
+    remaining = max(0, math.ceil(seconds_remaining(request)))
+    # Without JavaScript the page reloads just after the session would expire. The reload
+    # is marked so that it is not counted as activity: several tabs cannot keep it alive.
+    reload_query = request.GET.copy()
+    reload_query[NO_SCRIPT_RELOAD_PARAMETER] = "1"
+    return {
+        "SESSION_TIMEOUT": {
+            "remaining_seconds": remaining,
+            "warning_seconds": warning,
+            # Activity in the browser is reported at most this often.
+            "renew_interval_seconds": max(1, min(60, warning // 4)),
+            "reload_seconds": remaining + 2,
+            "reload_url": f"{reload_path(request)}?{reload_query.urlencode()}",
+        }
+    }

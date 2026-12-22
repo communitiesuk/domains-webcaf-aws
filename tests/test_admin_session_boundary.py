@@ -197,6 +197,10 @@ class TestEveryProtectedRouteAndMethod(AdminSessionBoundaryTest):
         "/signed-out/",
         "/authentication-error/",
         "/public/",
+        # These answer in JSON for a browser script. An administration session is told it
+        # has no main-service session; see tests/test_inactivity_timeout.py (CS-867).
+        "/session/status/",
+        "/session/renew/",
     )
     PUBLIC_PATHS = ("/", "/review/", "/peer-review/", "/robots.txt", "/sitemap.xml")
 
