@@ -26,11 +26,19 @@ forwarded_http = factory.get(
     HTTP_X_FORWARDED_PROTO="http",
 )
 local_http = factory.get("/", HTTP_HOST="localhost:8010")
+cloudfront_https = factory.get(
+    "/",
+    HTTP_HOST="webcaf.example.gov.uk",
+    HTTP_X_FORWARDED_PROTO="http",
+    HTTP_CLOUDFRONT_FORWARDED_PROTO="https",
+)
 
 print(
     json.dumps(
         {
             "debug": settings.DEBUG,
+            "cloudfront_secure": cloudfront_https.is_secure(),
+            "cloudfront_callback": cloudfront_https.build_absolute_uri("/oidc/callback/"),
             "proxy_ssl_header": settings.SECURE_PROXY_SSL_HEADER,
             "forwarded_https_secure": forwarded_https.is_secure(),
             "forwarded_https_url": forwarded_https.build_absolute_uri("/one-login/callback/"),
@@ -54,11 +62,12 @@ class SecuritySettingsTest(SimpleTestCase):
         cls.settings_by_debug = {debug: cls.load_settings(debug) for debug in (True, False)}
 
     @staticmethod
-    def load_settings(debug):
+    def load_settings(debug, proxy_ssl_header=""):
         # Explicit environment values take precedence over the local .env file and
         # make each subprocess represent a deterministic Django startup mode.
         environment = os.environ.copy()
         environment["DEBUG"] = str(debug)
+        environment["PROXY_SSL_HEADER"] = proxy_ssl_header
         environment["DJANGO_SETTINGS_MODULE"] = "webcaf.settings"
         environment["SECRET_KEY"] = "unneeded"  # pragma: allowlist secret
 
@@ -81,6 +90,12 @@ class SecuritySettingsTest(SimpleTestCase):
                     result["forwarded_https_url"],
                     "https://webcaf.example.gov.uk/one-login/callback/",
                 )
+
+    def test_cloudfront_viewer_protocol_override(self):
+        self.assertFalse(self.settings_by_debug[False]["cloudfront_secure"])
+        result = self.load_settings(False, "HTTP_CLOUDFRONT_FORWARDED_PROTO")
+        self.assertTrue(result["cloudfront_secure"])
+        self.assertEqual(result["cloudfront_callback"], "https://webcaf.example.gov.uk/oidc/callback/")
 
     def test_requests_without_forwarded_https_remain_http(self):
         for debug, result in self.settings_by_debug.items():
