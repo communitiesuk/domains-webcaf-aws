@@ -13,7 +13,8 @@ from webcaf.webcaf.models import Assessment, System, UserProfile
 from webcaf.webcaf.views.general import TIMED_OUT_SESSION_KEY
 
 BUTTON = (
-    '<a href="{url}" role="button" draggable="false" class="govuk-button" data-module="govuk-button">Sign in again</a>'
+    '<a href="{url}" role="button" draggable="false" class="govuk-button govuk-!-font-weight-bold" '
+    'data-module="govuk-button">Sign in again</a>'
 )
 
 
