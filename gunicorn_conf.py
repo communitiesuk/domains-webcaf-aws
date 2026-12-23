@@ -16,7 +16,12 @@ capture_output = True
 accesslog = "-"
 errorlog = "-"
 
-access_log_format = "%(t)s [pid=%(p)s] [user=- sess=%({trace_id}o)s] [%(h)s] %(r)s %(s)s %(b)s %(L)s %(f)s %(a)s"
+# Use the path without the query string rather than the raw request line.
+# Omit the referrer too: it can contain query strings from previous requests.
+# Keep a placeholder in the referrer position for existing log consumers.
+access_log_format = (
+    "%(t)s [pid=%(p)s] [user=- sess=%({trace_id}o)s] [%(h)s] %(m)s %(U)s %(H)s %(s)s %(b)s %(L)s - %(a)s"
+)
 
 
 class ELBHealthCheckFilter(logging.Filter):

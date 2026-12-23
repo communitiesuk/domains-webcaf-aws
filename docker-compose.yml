@@ -22,8 +22,8 @@ services:
     <<: *api-base
     ports:
       - "8010:8000"
-    #Added the reload flag so the application will be reloaded when the source is modified.
-    entrypoint: [ "/usr/local/bin/gunicorn", "webcaf.wsgi:application", "--bind", "0.0.0.0:8000", "--timeout", "120", "--access-logfile", "-", "--reload" ]
+    # Use the same privacy-preserving access logs as deployed environments, with one local worker and reload.
+    entrypoint: [ "/usr/local/bin/gunicorn", "--config", "/app/gunicorn_conf.py", "webcaf.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "1", "--reload" ]
     env_file:
       - path: ./webcaf/.env
         required: false

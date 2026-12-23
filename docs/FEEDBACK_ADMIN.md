@@ -35,6 +35,11 @@ on the detail page. Django Admin does not load the service analytics scripts. SQ
 already excludes the feedback table. Sentry feedback-path scrubbing also covers admin
 list/detail requests and strips sensitive event context and query strings. Django request
 error logging on these routes retains only the status, not exception contents.
+Gunicorn access logs retain the request method, path and protocol but omit query
+strings and referrers across all routes, including local Docker Compose. This also
+prevents a feedback URL's query string from being logged as a subsequent referrer.
+Verify that upstream AWS access logging and deployed log handling meet the agreed
+information governance requirements separately; the Gunicorn format does not control them.
 
 Configure access using the existing Django Admin authentication arrangements and review
 permissions as part of staff onboarding/offboarding. Handle copied information under the
