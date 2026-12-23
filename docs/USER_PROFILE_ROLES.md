@@ -1,17 +1,19 @@
-# User profile roles (CS-816)
+# User profile roles
 
-Adds organisation memberships, the 11-role catalogue, audited assignments and
-validated grant/removal paths. Application permission reads still use
-`UserProfile.role`; switching those reads is separate work.
+Each user can have at most one membership per organisation. A membership can hold multiple
+roles from the 11-role catalogue. The assignment service validates and audits
+grants and removals. Existing journeys still use `UserProfile.role`.
+See [LG WebCAF permission checks](LG_WEBCAF_PERMISSIONS.md) for the read API,
+legacy inventory and process for transitioning a journey.
 
 ## Migrations and rollout
 
-Two migrations follow CS-680's `0045`:
+Two migrations follow `0045`:
 - `0046_user_profile_roles`: membership preflight, required profile organisation,
   unique user/organisation and profile/role pairs, and role/assignment/history tables.
-- `0047_seed_user_roles`: the AC2 catalogue, matched by stable code rather than
-  fixed numeric IDs. Reapplication restores canonical names/groups without
-  replacing IDs; reversing the seed is a no-op to avoid deleting referenced roles.
+- `0047_seed_user_roles`: seeds the role catalogue using stable role codes.
+  Reapplying the migration restores canonical names and groups without changing
+  IDs. Reversing it leaves the roles in place to preserve existing references.
 
 The schema applies to all environments. The preflight reports missing organisations
 and duplicate memberships and stops without deleting, merging or backfilling data.
@@ -60,9 +62,10 @@ history, with the request actor supplied by `HistoryRequestMiddleware` for authe
 If concurrent Admin revocations target the same assignment, the second request
 reports an already-completed removal without adding another removal history or Admin log entry.
 
-Eligibility uses the existing CS-680 organisation types, with combined authorities
-stored as councils. The combination policy in `webcaf.webcaf.utils.role_combinations`
-follows section 4.1 of the [LG WebCAF User Roles and Multi-Role Matrix](https://mhclgdigital.atlassian.net/wiki/spaces/CS2/pages/1091928102/LG+WebCAF+User+Roles+and+Multi-Role+Matrix).
+Role eligibility depends on the [organisation type](ORGANISATION_TYPES.md).
+Combined authorities are stored as councils. The combination policy in
+`webcaf.webcaf.utils.role_combinations` follows section 4.1 of the
+[LG WebCAF User Roles and Multi-Role Matrix](https://mhclgdigital.atlassian.net/wiki/spaces/CS2/pages/1091928102/LG+WebCAF+User+Roles+and+Multi-Role+Matrix).
 Checking every pair also permits **CAF Lead + Collaborator + Systems Mapper together**,
 because all three constituent pairs are approved. Unknown and unapproved combinations fail closed.
 Direct bulk ORM/raw SQL writes bypass model save/delete guards and policy validation,
@@ -77,6 +80,6 @@ for existing application journeys.
 ## Follow-ups
 
 - CAF Lead database uniqueness remains gated on user-testing retest confirmation.
-- Application permission reads and removal of legacy role references are separate.
-- CS-818's revised scope is unresolved; its old backfill description is not an
-  assumed activation dependency. CS-817 is closed; both AC1 constraints are included here.
+- Journey owners will switch permission checks once their requirements are agreed
+  and tested. Existing role assignments are not backfilled, and `UserProfile.role`
+  remains in place during the transition.
