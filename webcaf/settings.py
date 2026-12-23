@@ -284,6 +284,9 @@ LOGGING = {
         "exclude_feedback_queries": {
             "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
         },
+        "scrub_feedback_admin_request": {
+            "()": "webcaf.logging_filters.ScrubFeedbackAdminRequestFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -328,7 +331,11 @@ LOGGING = {
             "handlers": ["discard"],
             "propagate": False,
         },
-        # The application records a redacted error for raw Notify responses.
+        "django.request": {
+            "filters": ["scrub_feedback_admin_request"],
+        },
+        # The client logs raw Notify response messages. Application logging in
+        # webcaf.webcaf.notification records a redacted error instead.
         "notifications_python_client": {
             "handlers": ["discard"],
             "level": "DEBUG",

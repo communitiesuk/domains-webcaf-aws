@@ -31,6 +31,7 @@ from webcaf.webcaf.models import (
     AllowedEmailDomain,
     Assessment,
     Configuration,
+    Feedback,
     Organisation,
     OrganisationEmailDomain,
     Review,
@@ -318,6 +319,47 @@ class UserRoleAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Feedback)
+class FeedbackAdmin(admin.ModelAdmin):
+    """Support staff can inspect submissions but no admin user can change them."""
+
+    list_display = ("id", "created_at", "notification_status", "notified_at")
+    list_filter = ("notification_status", ("notified_at", admin.EmptyFieldListFilter))
+    ordering = ("-created_at", "-id")
+    fields = (
+        "text",
+        "email",
+        "created_at",
+        "notification_status",
+        "notification_attempted_at",
+        "notified_at",
+        "notification_failure",
+    )
+    readonly_fields = fields
+    actions = None
+    # Do not offer searches that put submitted text or email in a URL.
+    search_fields = ()
+
+    def has_view_permission(self, request, obj=None):
+        # Django's default also accepts change permission. Require view explicitly.
+        return request.user.is_active and request.user.is_staff and request.user.has_perm("webcaf.view_feedback")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def lookup_allowed(self, lookup, value, request=None):
+        # Prevent direct URL filters on personal data even without search fields.
+        if lookup.split("__", 1)[0] in {"text", "email"}:
+            return False
+        return super().lookup_allowed(lookup, value, request)
 
 
 class UserProfileRoleAdminForm(forms.ModelForm):

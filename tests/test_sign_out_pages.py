@@ -335,7 +335,7 @@ class AutomaticSignOutEndsProviderSessionTest(SignOutPagesTestCase):
                 self.assertIn("_auth_user_id", self.client.session)
                 self.assertNotIn(TIMED_OUT_SESSION_KEY, self.client.session)
 
-    @override_settings(USER_IDLE_TIMEOUT=3600)
+    @override_settings(ADMIN_IDLE_TIMEOUT=3600)
     def test_active_staff_session_opening_the_page_is_not_signed_out(self):
         staff = User.objects.create_user("staff", "staff@example.gov.uk", is_staff=True)
         self.client.force_login(staff)
@@ -458,15 +458,18 @@ class PreviousSessionRefusedTest(SignOutPagesTestCase):
         self.assertRedirects(response, reverse("session-expired"), fetch_redirect_response=False)
 
     @override_settings(USER_IDLE_TIMEOUT=0.2)
-    def test_previous_session_stays_refused_when_the_sign_out_page_is_never_visited(self):
+    @patch("webcaf.session.time")
+    def test_previous_session_stays_refused_when_the_sign_out_page_is_never_visited(self, clock):
         """The first refused request ends the session, so an idle session cannot come back to life."""
+        clock.time.return_value = time.time()
         old_key = self.sign_in_as_cyber_advisor()
         # While active, the session opens a page and can perform the operation.
         self.assertEqual(self.replay(old_key).status_code, 200)
         self.create_system(self.stale_client(old_key), "Added while active")
         self.assertTrue(System.objects.filter(name="Added while active").exists())
 
-        time.sleep(0.3)
+        # Advance the session clock only after the authenticated operation succeeds.
+        clock.time.return_value += 0.3
 
         # The browser never follows the redirect; the same cookie keeps being used.
         expired = reverse("session-expired")
