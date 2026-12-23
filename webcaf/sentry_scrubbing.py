@@ -3,12 +3,16 @@
 from urllib.parse import urlsplit
 
 FEEDBACK_PATH_PREFIX = "/public/feedback/"
+ADMIN_FEEDBACK_PATH_PREFIX = "/admin/webcaf/feedback/"
 REMOVED = "[removed]"
 
 
 def is_feedback_path(path: str) -> bool:
     # Without its last slash the address is still the form: Django redirects it, or raises with DEBUG on.
-    return path.startswith(FEEDBACK_PATH_PREFIX) or path == FEEDBACK_PATH_PREFIX.rstrip("/")
+    return any(
+        path.startswith(prefix) or path == prefix.rstrip("/")
+        for prefix in (FEEDBACK_PATH_PREFIX, ADMIN_FEEDBACK_PATH_PREFIX)
+    )
 
 
 def without_query(address: str) -> str:
@@ -20,9 +24,9 @@ def scrub_feedback_event(event, hint):
     Remove everything that can hold the feedback text or email from a Sentry event.
 
     On every page, the query string of a feedback address in the Referer header.
-    For an error on a feedback page that is the submitted form, the query string
-    of the address, the local variables of each stack frame (the cleaned form
-    values), the breadcrumbs, and the text of the error and of any log message,
+    For an error on a feedback page (including the admin list and detail pages),
+    remove submitted data, the query string of the address, the local variables
+    of each stack frame, the breadcrumbs, and the text of the error and of any log message,
     which can quote a value. The kind of error and where it was raised are kept.
     """
     request = event.get("request") or {}

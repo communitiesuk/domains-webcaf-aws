@@ -1,6 +1,7 @@
 import logging
 
 from webcaf.middleware import log_context
+from webcaf.sentry_scrubbing import ADMIN_FEEDBACK_PATH_PREFIX
 
 
 class ExcludeEmailQueriesFilter(logging.Filter):
@@ -20,6 +21,22 @@ class ExcludeFeedbackQueriesFilter(logging.Filter):
 
     def filter(self, record):
         return "webcaf_feedback" not in record.getMessage()
+
+
+class ScrubFeedbackAdminRequestFilter(logging.Filter):
+    """Keep unexpected admin feedback errors from logging submitted values."""
+
+    def filter(self, record):
+        path = getattr(getattr(record, "request", None), "path", "")
+        if path.startswith(ADMIN_FEEDBACK_PATH_PREFIX) or path == ADMIN_FEEDBACK_PATH_PREFIX.rstrip("/"):
+            # Django's request error records can include an exception message and
+            # traceback. Keep the status and route, not the exception contents.
+            record.msg = "Feedback admin request: status %s"
+            record.args = (getattr(record, "status_code", "unknown"),)
+            record.exc_info = None
+            record.exc_text = None
+            record.stack_info = None
+        return True
 
 
 class RequestLogFilter(logging.Filter):

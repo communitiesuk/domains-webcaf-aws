@@ -269,6 +269,9 @@ LOGGING = {
         "exclude_feedback_queries": {
             "()": "webcaf.logging_filters.ExcludeFeedbackQueriesFilter",
         },
+        "scrub_feedback_admin_request": {
+            "()": "webcaf.logging_filters.ScrubFeedbackAdminRequestFilter",
+        },
     },
     "formatters": {
         "verbose": {
@@ -307,6 +310,9 @@ LOGGING = {
             "filters": ["exclude_email_queries", "exclude_feedback_queries"],
             "level": ("WARN" if not DEBUG else "DEBUG"),
             "propagate": False,
+        },
+        "django.request": {
+            "filters": ["scrub_feedback_admin_request"],
         },
         # The client logs raw Notify response messages. Application logging in
         # webcaf.webcaf.notification records a redacted error instead.
