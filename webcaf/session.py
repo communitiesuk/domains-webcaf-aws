@@ -28,12 +28,14 @@ import logging
 import time
 
 from django.conf import settings
+from django.contrib.auth import BACKEND_SESSION_KEY
 from django.contrib.sessions.middleware import SessionMiddleware as DjangoSessionMiddleware
 from django.core.cache import caches
 from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse
 from django.views import defaults
 
+from webcaf.entra_admin import BACKEND as ENTRA_ADMIN_BACKEND
 from webcaf.session_store import LAST_ACTIVITY_SESSION_KEY
 
 # Get an instance of the logger
@@ -58,6 +60,8 @@ ENDED_SESSION_REMEMBERED_FOR = 60
 
 def idle_timeout(request):
     """The inactivity timeout, in seconds, that applies to the signed-in person."""
+    if request.session.get(BACKEND_SESSION_KEY) == ENTRA_ADMIN_BACKEND:
+        return settings.ENTRA_ADMIN_IDLE_TIMEOUT
     return settings.ADMIN_IDLE_TIMEOUT if request.user.is_staff else settings.USER_IDLE_TIMEOUT
 
 

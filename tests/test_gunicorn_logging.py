@@ -40,12 +40,18 @@ class GunicornAccessLogTest(TestCase):
         query = "text=private-feedback&email=person%40example.gov.uk"
         referrer = f"https://webcaf.example.gov.uk{feedback_path}?{query}"
 
-        for path, request_query in ((feedback_path, query), ("/admin/", ""), ("/oidc/callback/", query)):
+        requests = (
+            (feedback_path, query),
+            ("/admin/", ""),
+            ("/oidc/callback/", query),
+            ("/admin/entra/callback/", query),
+        )
+        for path, request_query in requests:
             with self.subTest(path=path):
                 line = self.access_line(path, request_query, referrer)
                 self.assertNotIn("private-feedback", line)
                 self.assertNotIn("person%40example.gov.uk", line)
                 self.assertNotIn(referrer, line)
-                self.assertIn(f"GET {path} HTTP/1.1 200 120 0.100000", line)
+                self.assertIn(f"GET {path} HTTP/1.1 200 120 0.100000 - Test browser", line)
                 self.assertIn("sess=test-session", line)
                 self.assertIn("Test browser", line)
