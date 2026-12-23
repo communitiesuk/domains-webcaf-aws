@@ -98,6 +98,16 @@ with override_settings(ROOT_URLCONF=__name__, MIDDLEWARE=[], ALLOWED_HOSTS=["*"]
     call(app, "/admin/entra/callback/", "Mozilla/5.0", "code=entra-test-auth-code")
     sentry_sdk.flush()
 
+feedback_url = "https://testserver/public/feedback/"
+feedback_address = feedback_url + "?feedback=example"
+feedback_event = options["before_send"](
+    {"request": {"url": feedback_address, "data": {"feedback": "example"}}}, {}
+)
+feedback_span = options["before_send_span"](
+    {"attributes": {"url.full": feedback_address, "url.query": "feedback=example"}}, {}
+)
+
+
 sampler = options["traces_sampler"]
 
 
@@ -119,6 +129,8 @@ print(
             "normal_rate": rate("Mozilla/5.0"),
             "data_collection": options["data_collection"],
             "sent": sent,
+            "feedback_event": feedback_event,
+            "feedback_span": feedback_span,
         },
         default=str,
     )
@@ -163,6 +175,16 @@ class SentrySettingsTests(unittest.TestCase):
         self.assertIn("traces_sampler", options)
         # Removed in sentry-sdk 3; passing it again would bring back the type error.
         self.assertNotIn("before_send_transaction", options)
+
+    def test_configured_filters_scrub_feedback_events_and_spans(self):
+        feedback_url = "https://testserver/public/feedback/"
+        request = self.result["feedback_event"]["request"]
+        self.assertEqual(request["url"], feedback_url)
+        self.assertNotIn("data", request)
+
+        attributes = self.result["feedback_span"]["attributes"]
+        self.assertEqual(attributes["url.full"], feedback_url)
+        self.assertNotIn("url.query", attributes)
 
     def test_health_checks_are_not_traced_and_other_requests_are(self):
         self.assertEqual(self.result["health_check_rate"], 0.0)

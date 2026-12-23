@@ -844,18 +844,6 @@ class FeedbackPrivacyTest(FeedbackTestCase):
             with self.subTest(event=event):
                 self.assertEqual(scrub_feedback_event(copy.deepcopy(event), {}), event)
 
-    def test_privacy_sentry_is_configured_to_scrub_feedback_events(self):
-        import inspect
-
-        import webcaf.settings
-
-        source = inspect.getsource(webcaf.settings)
-
-        self.assertIn("return scrub_feedback_event(event, hint)", source)
-        self.assertIn("before_send=scrub_headers", source)
-        self.assertIn("return scrub_feedback_span(span)", source)
-        self.assertIn("before_send_span=scrub_span_headers", source)
-
     def test_privacy_nothing_logged_holds_the_feedback_or_email_while_the_template_is_not_set(self):
         with self.assertLogs(LOGGER, level="INFO") as logs:
             self.post(email=EMAIL)
