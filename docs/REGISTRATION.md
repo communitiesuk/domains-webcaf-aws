@@ -1,0 +1,61 @@
+# Council registration foundations (CS-1002)
+
+Use `webcaf.webcaf.utils.registration` with the current authenticated actor. The
+journey must validate the selected council against the sign-in and council
+selection rules before passing its ID to the service. Registration status pages
+must use claimant ownership, independently of active council selection.
+
+* `save_details` creates or updates a draft for a pending profile. It never
+  overwrites an active profile. Existing profiles and established provisioning
+  paths retain active status. Use the service for registration, since creating
+  a profile directly defaults to active for compatibility.
+* `registration_for` returns the current claimant's status for one council.
+  The result omits internal comments and the reviewer. Do not pass raw
+  registration objects to claimant templates.
+* `submit_registration` takes the council lock before submission. Only the
+  first successful submission returns a true flag. Use that flag to schedule
+  E00 after transaction commit. A competing draft raises `JoinRequired`.
+  Handle this outside the service transaction in CS-963 by creating an
+  individual join request and routing to Screen 22 without E00. The separate
+  access request workflow owns that write. The draft alone grants no access.
+* `record_decision` requires active staff with webcaf.decide_orgregistration.
+  A true flag identifies a new decision for E01 or E01b. Notification errors
+  must not roll back registration or decision writes. Reliable delivery and
+  retries are separate concerns.
+* `complete_registration` currently requires staff with
+  webcaf.change_orgregistration. No automatic trigger is configured.
+
+| Current state | Allowed next state |
+| --- | --- |
+| In Progress | Waiting for MHCLG |
+| Waiting for MHCLG | Approved or Not Approved |
+| Approved | Completed |
+| Not Approved or Completed | None |
+
+Decisions and completion do not activate a profile. A separate access grant
+must satisfy the agreed access rules. Active profiles are still subject to
+organisation and role checks. Keep the registration flow separate from
+OrgAccessRequest, which will represent an individual's request to join.
+
+## Assumptions requiring confirmation
+
+- One registration per profile. Multiple claimants can save drafts. Only one
+  waiting, approved or completed registration per council is permitted.
+  A rejection releases the council for another claimant, without permitting
+  the rejected profile to resubmit.
+- Profile deletion during review is protected to avoid an unreviewable
+  registration. Otherwise Django clears only the profile reference. The council,
+  timestamps, decision and comment remain. Deleting a reviewer clears their
+  user reference. No automated retention policy is implemented.
+- Confirm completion and activation triggers, reviewer permissions, retention
+  and draft recovery. Job title is optional at the service boundary pending
+  CS-877. No new registration pages, Django Admin actions or emails are wired.
+- Keep profile details out of history copies. Use sensitive POST handling in
+  future views and verify monitoring with the actual route and field names.
+
+## Verification
+
+Run the registration tests against PostgreSQL with migrations enabled.
+Migration 0049 adds an immediate composite foreign key following 0046.
+SQLite cannot validate that migration or the row locking behaviour.
+Rolling back 0049 drops registration records and the added profile fields.

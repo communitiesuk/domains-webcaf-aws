@@ -19,6 +19,19 @@ def without_query(address: str) -> str:
     return urlsplit(address)._replace(query="", fragment="").geturl()
 
 
+def is_registration_event(event):
+    # Service errors can occur in a claimant request, Django Admin or a task.
+    data = (event.get("request") or {}).get("data")
+    if isinstance(data, dict) and {"full_name", "job_title", "decision_comment"}.intersection(data):
+        return True
+    return any(
+        frame.get("module") == "webcaf.webcaf.utils.registration"
+        for group in ("exception", "threads")
+        for value in (event.get(group) or {}).get("values") or []
+        for frame in (value.get("stacktrace") or {}).get("frames") or []
+    )
+
+
 def scrub_feedback_event(event, hint):
     """
     Remove everything that can hold the feedback text or email from a Sentry event.
@@ -38,7 +51,7 @@ def scrub_feedback_event(event, hint):
                 headers[name] = without_query(value)
 
     address = urlsplit(request.get("url") or "")
-    if not is_feedback_path(address.path):
+    if not is_feedback_path(address.path) and not is_registration_event(event):
         return event
 
     request.pop("data", None)

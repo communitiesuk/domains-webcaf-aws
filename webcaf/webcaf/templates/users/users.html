@@ -7,7 +7,7 @@
             {% include "partials/error_message.html" %}
             <table class="govuk-table">
                 <caption class="govuk-table__caption govuk-table__caption--l">{{ current_profile.organisation.name }}
-                    has {{ current_profile.organisation.members.all |length|default:0 }} users
+                    has {{ current_profile.organisation.active_members |length|default:0 }} users
                 </caption>
                 <thead class="govuk-table__head">
                 <tr class="govuk-table__row">
@@ -17,7 +17,7 @@
                 </tr>
                 </thead>
                 <tbody class="govuk-table__body">
-                {% for user_profile in current_profile.organisation.members.all %}
+                {% for user_profile in current_profile.organisation.active_members %}
                     <tr class="govuk-table__row">
                         <th scope="row"
                             class="govuk-table__header">
