@@ -26,6 +26,7 @@ class NotifyFailureCategory(StrEnum):
     AUTHENTICATION = "authentication"
     BAD_REQUEST = "bad_request"
     CLIENT_INITIALISATION = "client_initialisation"
+    CONNECTION_FAILED = "connection_failed"
     DAILY_LIMIT = "daily_limit"
     INVALID_RESPONSE = "invalid_response"
     RATE_LIMIT = "rate_limit"
@@ -120,6 +121,8 @@ def _classify_failure(error: Exception) -> NotifyFailure:
     if not isinstance(error, APIError):
         return NotifyFailure(NotifyFailureCategory.UNEXPECTED)
     if error.response is None:
+        if _is_safe_connection_failure(error):
+            return NotifyFailure(NotifyFailureCategory.CONNECTION_FAILED)
         return NotifyFailure(NotifyFailureCategory.TRANSPORT)
 
     status_code = error.status_code

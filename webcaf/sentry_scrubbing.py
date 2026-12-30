@@ -1,6 +1,11 @@
 """Keep feedback out of error monitoring. Imported by settings, so it must not import models."""
 
+from contextvars import ContextVar
 from urllib.parse import urlsplit
+
+# Scheduled sends have no request URL. Suppress events and spans in this context;
+# the command reports failures through its aggregate summary and exit status.
+feedback_retry_active = ContextVar("feedback_retry_active", default=False)
 
 FEEDBACK_PATH_PREFIX = "/public/feedback/"
 ADMIN_FEEDBACK_PATH_PREFIX = "/admin/webcaf/feedback/"
@@ -29,6 +34,8 @@ def scrub_feedback_event(event, hint):
     of each stack frame, the breadcrumbs, and the text of the error and of any log message,
     which can quote a value. The kind of error and where it was raised are kept.
     """
+    if feedback_retry_active.get():
+        return None
     request = event.get("request") or {}
     # On any page: the page opened after a feedback page carries its address as the Referer.
     headers = request.get("headers")
@@ -64,6 +71,8 @@ def scrub_feedback_span(span):
     span does not hold, but an address typed by hand can repeat its fields, and the
     next request then carries that address as its Referer.
     """
+    if feedback_retry_active.get():
+        return None
     attributes = span.get("attributes") or {}
     address = attributes.get("url.full")
     if isinstance(address, str) and is_feedback_path(urlsplit(address).path):
