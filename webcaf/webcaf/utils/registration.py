@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from webcaf.webcaf.models import Organisation, OrgRegistration, UserProfile
+from webcaf.webcaf.models import LIVE_REGISTRATION_STATUSES, Organisation, OrgRegistration, UserProfile
 
 Status = OrgRegistration.Status
 
@@ -61,24 +61,22 @@ def save_details(user: User, organisation_id: int, *, full_name: str, job_title:
 
 
 @transaction.atomic
-def submit_registration(user: User, registration_id: int) -> tuple[OrgRegistration, bool]:
-    """Return (registration, newly_submitted). Only a new submission should trigger E00."""
+def submit_registration(user: User, registration_id: int) -> tuple[int, bool]:
+    """Return (registration_id, newly_submitted). Only a new submission should trigger E00."""
     owned = _owned(user)
     council_id = owned.values_list("organisation_id", flat=True).get(pk=registration_id)
     Organisation.objects.select_for_update().get(pk=council_id, organisation_type="council")
     registration = owned.select_for_update().get(pk=registration_id, organisation_id=council_id)
     if registration.submitted_at is not None:
-        return registration, False
+        return registration.pk, False
     if registration.status != Status.IN_PROGRESS or registration.user_profile.has_access:
         raise ValidationError("Registration cannot be submitted.")
-    if OrgRegistration.objects.filter(
-        organisation_id=council_id, status__in=[Status.WAITING, Status.APPROVED, Status.COMPLETED]
-    ).exists():
+    if OrgRegistration.objects.filter(organisation_id=council_id, status__in=LIVE_REGISTRATION_STATUSES).exists():
         raise JoinRequired("A first registration already exists.", code="join_required")
     registration.status = Status.WAITING
     registration.submitted_at = timezone.now()
     registration.save(update_fields=["status", "submitted_at", "updated_at"])
-    return registration, True
+    return registration.pk, True
 
 
 @sensitive_variables()

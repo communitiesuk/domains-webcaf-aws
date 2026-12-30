@@ -33,8 +33,15 @@ class LGPermissionTest(TestCase):
         cls.user = User.objects.create_user(username="member")
         cls.council = Organisation.objects.create(name="First", organisation_type="council", gss_code="E06000001")
         cls.other = Organisation.objects.create(name="Second", organisation_type="council", gss_code="E06000002")
-        cls.profile = UserProfile.objects.create(user=cls.user, organisation=cls.council, role="organisation_user")
-        cls.other_profile = UserProfile.objects.create(user=cls.user, organisation=cls.other)
+        cls.profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=cls.user,
+            organisation=cls.council,
+            role="organisation_user",
+        )
+        cls.other_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=cls.user, organisation=cls.other
+        )
 
     def grant(self, code, profile=None):
         return grant_role((profile or self.profile).pk, UserRole.objects.get(code=code).pk, self.operator)
@@ -87,7 +94,12 @@ class LGPermissionTest(TestCase):
         self.assertFalse(LGPermissionUtil.has_role(self.user, self.profile, self.council, "caf_lead"))
 
     def test_no_legacy_or_superuser_fallback_without_assignments(self):
-        profile = UserProfile.objects.create(user=self.operator, organisation=self.council, role="cyber_advisor")
+        profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.operator,
+            organisation=self.council,
+            role="cyber_advisor",
+        )
         self.assertTrue(PermissionUtil.current_user_can_create_system(profile))
         self.assertFalse(LGPermissionUtil.has_role(self.operator, profile, self.council, "caf_lead"))
         self.assertFalse(LGPermissionUtil.has_role(self.operator, profile, self.council, "cyber_advisor"))

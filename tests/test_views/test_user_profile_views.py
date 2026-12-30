@@ -25,7 +25,10 @@ class TestUserProfileView(BaseViewTest):
         # Create a user profile to edit
         self.target_user = User.objects.create_user(username="testuser@example.com", email="testuser@example.com")
         self.target_profile = UserProfile.objects.create(
-            user=self.target_user, organisation=self.test_organisation, role="organisation_user"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.target_user,
+            organisation=self.test_organisation,
+            role="organisation_user",
         )
 
         self.client.force_login(self.org_lead_user)
@@ -546,7 +549,10 @@ class TestUserProfileView(BaseViewTest):
         )
         original_organisation = self.org_map["Medium organisation"]["organisation"]
         original_profile = UserProfile.objects.create(
-            user=existing_user, organisation=original_organisation, role="organisation_lead"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=existing_user,
+            organisation=original_organisation,
+            role="organisation_lead",
         )
         user_count = User.objects.count()
 

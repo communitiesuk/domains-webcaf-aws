@@ -448,9 +448,8 @@ class UserProfile(models.Model):
         PENDING = "pending", "Pending"
         ACTIVE = "active", "Active"
 
-    # Existing provisioning paths create authorised profiles. Registration
-    # explicitly starts pending and cannot activate the profile.
-    access_status = models.CharField(max_length=10, choices=AccessStatus, default=AccessStatus.ACTIVE, editable=False)
+    # Authorised provisioning explicitly opts in. Registration never activates access.
+    access_status = models.CharField(max_length=10, choices=AccessStatus, default=AccessStatus.PENDING, editable=False)
     full_name = models.CharField(max_length=301, blank=True, editable=False)
     job_title = models.CharField(max_length=255, blank=True, editable=False)
 
@@ -610,13 +609,19 @@ def detach_registration_profile(collector, field, sub_objs, using):
     models.SET_NULL(collector, field, sub_objs, using)
 
 
+class RegistrationStatus(models.TextChoices):
+    IN_PROGRESS = "in_progress", "In Progress"
+    WAITING = "waiting", "Waiting for MHCLG"
+    APPROVED = "approved", "Approved"
+    NOT_APPROVED = "not_approved", "Not Approved"
+    COMPLETED = "completed", "Completed"
+
+
+LIVE_REGISTRATION_STATUSES = (RegistrationStatus.WAITING, RegistrationStatus.APPROVED, RegistrationStatus.COMPLETED)
+
+
 class OrgRegistration(models.Model):
-    class Status(models.TextChoices):
-        IN_PROGRESS = "in_progress", "In Progress"
-        WAITING = "waiting", "Waiting for MHCLG"
-        APPROVED = "approved", "Approved"
-        NOT_APPROVED = "not_approved", "Not Approved"
-        COMPLETED = "completed", "Completed"
+    Status = RegistrationStatus
 
     organisation = models.ForeignKey(Organisation, on_delete=models.PROTECT)
     user_profile = models.ForeignKey(
@@ -637,15 +642,15 @@ class OrgRegistration(models.Model):
             models.UniqueConstraint(fields=["user_profile"], name="one_registration_per_profile"),
             models.UniqueConstraint(
                 fields=["organisation"],
-                condition=models.Q(status__in=["waiting", "approved", "completed"]),
+                condition=models.Q(status__in=list(LIVE_REGISTRATION_STATUSES)),
                 name="one_live_council_registration",
             ),
             models.CheckConstraint(
-                condition=models.Q(status__in=["in_progress", "waiting", "approved", "not_approved", "completed"]),
+                condition=models.Q(status__in=RegistrationStatus.values),
                 name="valid_registration_status",
             ),
             models.CheckConstraint(
-                condition=~models.Q(status="waiting") | models.Q(user_profile__isnull=False),
+                condition=~models.Q(status=RegistrationStatus.WAITING) | models.Q(user_profile__isnull=False),
                 name="waiting_requires_claimant",
             ),
         ]

@@ -1,6 +1,6 @@
-"""Keep feedback out of error monitoring. Imported by settings, so it must not import models."""
+"""Keep feedback and registration details out of error monitoring. Imported by settings, so it must not import models."""
 
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 FEEDBACK_PATH_PREFIX = "/public/feedback/"
 ADMIN_FEEDBACK_PATH_PREFIX = "/admin/webcaf/feedback/"
@@ -19,13 +19,37 @@ def without_query(address: str) -> str:
     return urlsplit(address)._replace(query="", fragment="").geturl()
 
 
+REGISTRATION_FIELDS = frozenset({"full_name", "job_title", "decision_comment"})
+
+
+def has_registration_fields(data):
+    if isinstance(data, dict):
+        return not REGISTRATION_FIELDS.isdisjoint(data)
+    if isinstance(data, str):
+        return any(key in REGISTRATION_FIELDS for key, _ in parse_qsl(data, keep_blank_values=True))
+    return False
+
+
+def sensitive_address(address):
+    if not isinstance(address, str):
+        return False
+    url = urlsplit(address)
+    return (
+        is_feedback_path(url.path)
+        or has_registration_fields(url.query)
+        or bool({"registration", "register-your-council", "orgregistration"}.intersection(url.path.split("/")))
+    )
+
+
 def is_registration_event(event):
     # Service errors can occur in a claimant request, Django Admin or a task.
-    data = (event.get("request") or {}).get("data")
-    if isinstance(data, dict) and {"full_name", "job_title", "decision_comment"}.intersection(data):
+    request = event.get("request") or {}
+    if any(has_registration_fields(request.get(key)) for key in ("data", "query_string")):
+        return True
+    if has_registration_fields(event.get("extra")):
         return True
     return any(
-        frame.get("module") == "webcaf.webcaf.utils.registration"
+        frame.get("module") == "webcaf.webcaf.utils.registration" or has_registration_fields(frame.get("vars"))
         for group in ("exception", "threads")
         for value in (event.get(group) or {}).get("values") or []
         for frame in (value.get("stacktrace") or {}).get("frames") or []
@@ -34,7 +58,7 @@ def is_registration_event(event):
 
 def scrub_feedback_event(event, hint):
     """
-    Remove everything that can hold the feedback text or email from a Sentry event.
+    Scrub sensitive feedback and registration events.
 
     On every page, the query string of a feedback address in the Referer header.
     For an error on a feedback page (including the admin list and detail pages),
@@ -47,11 +71,10 @@ def scrub_feedback_event(event, hint):
     headers = request.get("headers")
     if isinstance(headers, dict):
         for name, value in headers.items():
-            if name.lower() == "referer" and isinstance(value, str) and is_feedback_path(urlsplit(value).path):
+            if name.lower() == "referer" and sensitive_address(value):
                 headers[name] = without_query(value)
 
-    address = urlsplit(request.get("url") or "")
-    if not is_feedback_path(address.path) and not is_registration_event(event):
+    if not sensitive_address(request.get("url")) and not is_registration_event(event):
         return event
 
     request.pop("data", None)
@@ -71,7 +94,7 @@ def scrub_feedback_event(event, hint):
 
 def scrub_feedback_span(span):
     """
-    Remove the query string of a feedback page address from a Sentry trace span.
+    Remove sensitive query strings from a Sentry trace span.
 
     Spans are sent apart from error events. The form is sent in the body, which a
     span does not hold, but an address typed by hand can repeat its fields, and the
@@ -79,14 +102,17 @@ def scrub_feedback_span(span):
     """
     attributes = span.get("attributes") or {}
     address = attributes.get("url.full")
-    if isinstance(address, str) and is_feedback_path(urlsplit(address).path):
-        attributes["url.full"] = without_query(address)
+    if sensitive_address(address) or any(
+        has_registration_fields(attributes.get(key)) for key in ("http.query", "url.query")
+    ):
+        if isinstance(address, str):
+            attributes["url.full"] = without_query(address)
         for key in ("http.query", "url.query"):
             attributes.pop(key, None)
 
     referer = attributes.get("http.request.header.referer")
     values = referer if isinstance(referer, list) else [referer]
-    if any(isinstance(value, str) and is_feedback_path(urlsplit(value).path) for value in values):
+    if any(sensitive_address(value) for value in values):
         cleaned = [without_query(value) if isinstance(value, str) else value for value in values]
         attributes["http.request.header.referer"] = cleaned if isinstance(referer, list) else cleaned[0]
     return span

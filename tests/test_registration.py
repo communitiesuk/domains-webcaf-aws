@@ -49,6 +49,28 @@ class RegistrationTests(TestCase):
         event = {"exception": {"values": [{"value": "private", "stacktrace": {"frames": [frame]}}]}}
         self.assertNotIn("private", str(scrub_feedback_event(event, {})))
 
+    def test_registration_urls_and_non_service_exceptions_are_scrubbed(self):
+        from webcaf.sentry_scrubbing import scrub_feedback_event, scrub_feedback_span
+
+        url = "https://example.test/registration/details?other=private"
+        referrer = "https://example.test/previous?job_title=private"
+        event = {"request": {"url": url, "headers": {"Referer": referrer}}, "message": "private"}
+        self.assertNotIn("private", str(scrub_feedback_event(event, {})))
+        event = {"exception": {"values": [{"stacktrace": {"frames": [{"vars": {"decision_comment": "private"}}]}}]}}
+        self.assertNotIn("private", str(scrub_feedback_event(event, {})))
+        span = {
+            "attributes": {"url.full": url, "url.query": "other=private", "http.request.header.referer": [referrer]}
+        }
+        self.assertNotIn("private", str(scrub_feedback_span(span)))
+        self.assertNotIn("private", str(scrub_feedback_span({"attributes": {"http.query": "full_name=private"}})))
+        ordinary = {"attributes": {"url.full": "https://example.test/docs?page=2"}}
+        self.assertEqual(scrub_feedback_span(ordinary)["attributes"]["url.full"], "https://example.test/docs?page=2")
+
+    def test_unprovisioned_profile_is_pending_by_default(self):
+        profile = UserProfile.objects.create(user=self.other, organisation=self.council, role="organisation_lead")
+        self.assertFalse(profile.has_access)
+        self.assertFalse(PermissionUtil.current_user_can_view_assessments(profile))
+
     def test_save_and_change(self):
         self.assertEqual(self.draft.user_profile.full_name, "Zoë 李")
         self.assertEqual(self.draft.user_profile.job_title, "Head of IT")
@@ -63,7 +85,7 @@ class RegistrationTests(TestCase):
 
     def test_access_is_independent_of_approval_and_completion(self):
         pk = self.draft.pk
-        self.assertTrue(submit_registration(self.user, pk)[1])
+        self.assertEqual(submit_registration(self.user, pk), (pk, True))
         self.assertFalse(submit_registration(self.user, pk)[1])
         with self.assertRaises(ValidationError):
             save_details(self.user, self.council.pk, full_name="Changed")
@@ -74,6 +96,7 @@ class RegistrationTests(TestCase):
         with self.assertRaises(ValidationError):
             record_decision(self.actor, pk, outcome=Status.NOT_APPROVED)
         finished = complete_registration(self.actor, pk)
+        self.assertEqual(submit_registration(self.user, pk), (pk, False))
         self.assertEqual(finished.status, Status.COMPLETED)
         self.assertTrue(finished.submitted_at and finished.decided_at and finished.completed_at)
         self.assertEqual(finished.decision_comment, "Reviewed")
@@ -99,7 +122,12 @@ class RegistrationTests(TestCase):
         grant_role(profile.pk, UserRole.objects.get(code="caf_lead").pk, self.actor)
         self.assertFalse(PermissionUtil.current_user_can_view_assessments(profile))
         self.assertFalse(LGPermissionUtil.has_role(self.user, profile, self.council, "caf_lead"))
-        existing = UserProfile.objects.create(user=self.user, organisation=self.second, role="organisation_user")
+        existing = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.user,
+            organisation=self.second,
+            role="organisation_user",
+        )
         request = SimpleNamespace(
             user=self.user, session={"current_profile_id": profile.pk}, COOKIES={"last_org": str(profile.pk)}
         )
@@ -193,7 +221,7 @@ class RegistrationMigrationTests(TransactionTestCase):
         grant = old.get_model("webcaf", "UserProfileRole").objects.create(
             user_profile=profile, organisation=council, user_role=role
         )
-        upgraded = migrate([("webcaf", "0049_registration_foundations")])
+        upgraded = migrate([("webcaf", "0050_pending_profile_default")])
         updated = upgraded.get_model("webcaf", "UserProfile").objects.get(pk=profile.pk)
         self.assertEqual(updated.access_status, "active")
         self.assertEqual(updated.role, "organisation_lead")

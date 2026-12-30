@@ -33,7 +33,9 @@ class TestDownloadReportTemplateSelection(TestCase):
         cls.system = System.objects.create(name="Test System", organisation=cls.org)
         cls.system_2 = System.objects.create(name="Test System 2", organisation=cls.org)
         cls.user = User.objects.create_user(username="test@test.gov.uk", email="test@test.gov.uk")
-        cls.user_profile = UserProfile.objects.create(user=cls.user, organisation=cls.org, role="cyber_advisor")
+        cls.user_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=cls.user, organisation=cls.org, role="cyber_advisor"
+        )
 
         with open(FIXTURE_PATH, "r") as f:
             base_assessment = json.load(f)
@@ -121,7 +123,9 @@ class TestDownloadExcelReportView(TestCase):
         cls.org = Organisation.objects.create(name="Test Organisation")
         cls.system = System.objects.create(name="Test System", organisation=cls.org)
         cls.user = User.objects.create_user(username="test@test.gov.uk", email="test@test.gov.uk")
-        cls.user_profile = UserProfile.objects.create(user=cls.user, organisation=cls.org, role="cyber_advisor")
+        cls.user_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=cls.user, organisation=cls.org, role="cyber_advisor"
+        )
 
         with open(FIXTURE_PATH, "r") as f:
             base_assessment = json.load(f)

@@ -40,10 +40,21 @@ class UserProfileFormTest(TestCase):
 
         profile = form.save()
 
+        self.assertTrue(profile.has_access)
         self.assertEqual(profile.user.email, "new.person@example.gov.uk")
         self.assertEqual(profile.user.username, "new.person@example.gov.uk")
         self.assertEqual(profile.user.first_name, "New")
         self.assertEqual(profile.user.last_name, "Name")
+
+    def test_existing_pending_profile_is_not_activated_by_the_add_form(self):
+        user = User.objects.create_user(username="pending", email="pending@example.gov.uk")
+        council = Organisation.objects.create(name="Pending council")
+        pending = UserProfile.objects.create(user=user, organisation=council)
+        form = profile_form(user.email, organisation=council)
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.has_error("email", "pending_profile"))
+        pending.refresh_from_db()
+        self.assertFalse(pending.has_access)
 
     def test_invalid_emails_are_rejected_without_creating_records(self):
         for email in ("not-an-email", "new-email@@example.gov.uk", "", "person@"):
@@ -63,7 +74,12 @@ class UserProfileFormTest(TestCase):
             last_name="Person",
         )
         organisation = Organisation.objects.create(name="Existing organisation")
-        old_profile = UserProfile.objects.create(user=user, organisation=organisation, role="organisation_lead")
+        old_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            organisation=organisation,
+            role="organisation_lead",
+        )
         form = profile_form("PERSON@EXAMPLE.GOV.UK")
         self.assertTrue(form.is_valid(), form.errors)
 
@@ -96,7 +112,10 @@ class UserProfileFormTest(TestCase):
     def test_case_only_edit_keeps_the_same_user_and_profile(self):
         user = User.objects.create(username="Person@Example.gov.uk", email="Person@Example.gov.uk")
         profile = UserProfile.objects.create(
-            user=user, role="organisation_user", organisation=Organisation.objects.create(name="Existing organisation")
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            role="organisation_user",
+            organisation=Organisation.objects.create(name="Existing organisation"),
         )
         form = profile_form("person@example.gov.uk", instance=profile)
         self.assertTrue(form.is_valid(), form.errors)
@@ -134,7 +153,10 @@ class UserProfileFormTest(TestCase):
         first = User.objects.create_user(username="first", email="Person@example.gov.uk", first_name="First")
         second = User.objects.create_user(username="second", email="person@example.gov.uk", first_name="Second")
         profile = UserProfile.objects.create(
-            user=first, role="organisation_lead", organisation=Organisation.objects.create(name="Existing organisation")
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=first,
+            role="organisation_lead",
+            organisation=Organisation.objects.create(name="Existing organisation"),
         )
         users_before = list(User.objects.order_by("pk").values())
         profiles_before = list(UserProfile.objects.order_by("pk").values())
@@ -226,7 +248,12 @@ class UserProfileFormTest(TestCase):
             username="existing-member", email="Person@example.gov.uk", first_name="Original"
         )
         organisation = Organisation.objects.create(name="Existing membership organisation")
-        profile = UserProfile.objects.create(user=user, organisation=organisation, role="organisation_lead")
+        profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            organisation=organisation,
+            role="organisation_lead",
+        )
         form = profile_form("PERSON@EXAMPLE.GOV.UK", organisation=organisation)
 
         self.assertFalse(form.is_valid())
@@ -241,7 +268,10 @@ class UserProfileFormTest(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
         user = User.objects.create_user(username="existing-member", email="Person@example.gov.uk")
         profile = UserProfile.objects.create(
-            user=user, organisation=form.instance.organisation, role="organisation_lead"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            organisation=form.instance.organisation,
+            role="organisation_lead",
         )
 
         with self.assertRaises(ValidationError):
@@ -261,7 +291,10 @@ class AssignedUserProfileFormTest(TestCase):
         )
         self.organisation = Organisation.objects.create(name="Identity organisation", organisation_type="mhclg")
         self.profile = UserProfile.objects.create(
-            user=self.owner, organisation=self.organisation, role="organisation_user"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.owner,
+            organisation=self.organisation,
+            role="organisation_user",
         )
         self.role = UserRole.objects.get(code="mhclg_super_user")
 
@@ -437,7 +470,12 @@ class ConcurrentAssignedProfileEditTest(TransactionTestCase):
         owner = User.objects.create_user(username="concurrent-owner", email="owner@example.gov.uk")
         replacement = User.objects.create_user(username="concurrent-replacement", email="replacement@example.gov.uk")
         organisation = Organisation.objects.create(name="Concurrent identity organisation", organisation_type="mhclg")
-        profile = UserProfile.objects.create(user=owner, organisation=organisation, role="organisation_user")
+        profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=owner,
+            organisation=organisation,
+            role="organisation_user",
+        )
         profile_id = profile.pk
         role, _ = UserRole.objects.get_or_create(
             code="mhclg_super_user", defaults={"role_name": "MHCLG Super User", "group": "mhclg"}
@@ -525,7 +563,9 @@ class ConcurrentAssignedProfileEditTest(TransactionTestCase):
         ]
         profiles = [
             UserProfile.objects.create(
-                user=User.objects.create_user(username=f"moving-member-{index}"), organisation=organisation
+                access_status=UserProfile.AccessStatus.ACTIVE,
+                user=User.objects.create_user(username=f"moving-member-{index}"),
+                organisation=organisation,
             )
             for index, organisation in enumerate(organisations)
         ]

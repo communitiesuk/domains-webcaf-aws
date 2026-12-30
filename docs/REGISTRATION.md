@@ -6,14 +6,15 @@ selection rules before passing its ID to the service. Registration status pages
 must use claimant ownership, independently of active council selection.
 
 * `save_details` creates or updates a draft for a pending profile. It never
-  overwrites an active profile. Existing profiles and established provisioning
-  paths retain active status. Use the service for registration, since creating
-  a profile directly defaults to active for compatibility.
+  overwrites an active profile. Migration 0049 preserves existing access.
+  Migration 0050 defaults new profiles to pending. Authorised provisioning through
+  Django Admin and the existing user management form explicitly creates active
+  profiles. A duplicate add leaves a pending profile unchanged and directs the administrator to support.
 * `registration_for` returns the current claimant's status for one council.
   The result omits internal comments and the reviewer. Do not pass raw
   registration objects to claimant templates.
-* `submit_registration` takes the council lock before submission. Only the
-  first successful submission returns a true flag. Use that flag to schedule
+* `submit_registration` takes the council lock before submission. It returns the
+  registration ID and a flag that is true only on first submission. Use that flag to schedule
   E00 after transaction commit. A competing draft raises `JoinRequired`.
   Handle this outside the service transaction in CS-963 by creating an
   individual join request and routing to Screen 22 without E00. The separate

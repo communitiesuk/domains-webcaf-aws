@@ -84,11 +84,17 @@ class UserProfileForm(forms.ModelForm):
         return data
 
     def _check_membership(self, user):
-        if (
+        existing = (
             UserProfile.objects.filter(user=user, organisation_id=self.instance.organisation_id)
             .exclude(pk=self.instance.pk)
-            .exists()
-        ):
+            .first()
+        )
+        if existing and not existing.has_access:
+            raise ValidationError(
+                "This user already has a pending profile for this organisation. Contact support.",
+                code="pending_profile",
+            )
+        if existing:
             raise ValidationError(self.duplicate_membership_message, code="duplicate_membership")
 
     @transaction.atomic
@@ -145,6 +151,8 @@ class UserProfileForm(forms.ModelForm):
             user.last_name = self.cleaned_data["last_name"]
             user.save(update_fields=["first_name", "last_name"])
         self.instance.user = user
+        if self.instance.pk is None:
+            self.instance.access_status = UserProfile.AccessStatus.ACTIVE
 
         log_message = (
             f"Created new user {user_email} {user.id} for profile {self.instance.id if self.instance.id else 'new profile'}"
