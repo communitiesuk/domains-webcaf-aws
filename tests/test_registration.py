@@ -9,11 +9,11 @@ from django.db import IntegrityError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 
 from webcaf.webcaf.models import Organisation, OrgRegistration, UserProfile, UserRole
+from webcaf.webcaf.models import RegistrationStatus as Status
 from webcaf.webcaf.utils.lg_permissions import LGPermissionUtil
 from webcaf.webcaf.utils.permission import PermissionUtil
 from webcaf.webcaf.utils.registration import (
     JoinRequired,
-    Status,
     complete_registration,
     record_decision,
     registration_for,

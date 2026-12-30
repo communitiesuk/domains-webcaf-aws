@@ -6,9 +6,13 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
-from webcaf.webcaf.models import LIVE_REGISTRATION_STATUSES, Organisation, OrgRegistration, UserProfile
-
-Status = OrgRegistration.Status
+from webcaf.webcaf.models import (
+    LIVE_REGISTRATION_STATUSES,
+    Organisation,
+    OrgRegistration,
+    RegistrationStatus,
+    UserProfile,
+)
 
 
 class JoinRequired(ValidationError):
@@ -49,7 +53,7 @@ def save_details(user: User, organisation_id: int, *, full_name: str, job_title:
     registration, _ = OrgRegistration.objects.select_for_update().get_or_create(
         user_profile=profile, organisation=council
     )
-    if registration.status != Status.IN_PROGRESS:
+    if registration.status != RegistrationStatus.IN_PROGRESS:
         raise ValidationError("Only draft registration details can be edited.")
     profile.full_name = full_name.strip()
     profile.job_title = job_title.strip()
@@ -69,11 +73,11 @@ def submit_registration(user: User, registration_id: int) -> tuple[int, bool]:
     registration = owned.select_for_update().get(pk=registration_id, organisation_id=council_id)
     if registration.submitted_at is not None:
         return registration.pk, False
-    if registration.status != Status.IN_PROGRESS or registration.user_profile.has_access:
+    if registration.status != RegistrationStatus.IN_PROGRESS or registration.user_profile.has_access:
         raise ValidationError("Registration cannot be submitted.")
     if OrgRegistration.objects.filter(organisation_id=council_id, status__in=LIVE_REGISTRATION_STATUSES).exists():
         raise JoinRequired("A first registration already exists.", code="join_required")
-    registration.status = Status.WAITING
+    registration.status = RegistrationStatus.WAITING
     registration.submitted_at = timezone.now()
     registration.save(update_fields=["status", "submitted_at", "updated_at"])
     return registration.pk, True
@@ -82,20 +86,21 @@ def submit_registration(user: User, registration_id: int) -> tuple[int, bool]:
 @sensitive_variables()
 @transaction.atomic
 def record_decision(
-    actor: User, registration_id: int, *, outcome: Status, comment: str = ""
+    actor: User, registration_id: int, *, outcome: RegistrationStatus, comment: str = ""
 ) -> tuple[OrgRegistration, bool]:
     """Record the result of offline checks. Replays cannot rewrite the original decision."""
     _require_user(actor)
     if not actor.is_staff or not actor.has_perm("webcaf.decide_orgregistration"):
         raise PermissionDenied
-    if outcome not in (Status.APPROVED, Status.NOT_APPROVED):
+    if outcome not in (RegistrationStatus.APPROVED, RegistrationStatus.NOT_APPROVED):
         raise ValidationError("Invalid registration decision.")
     registration = OrgRegistration.objects.select_for_update().get(pk=registration_id)
     if registration.decided_at and (
-        registration.status == outcome or (registration.status == Status.COMPLETED and outcome == Status.APPROVED)
+        registration.status == outcome
+        or (registration.status == RegistrationStatus.COMPLETED and outcome == RegistrationStatus.APPROVED)
     ):
         return registration, False
-    if registration.status != Status.WAITING or not registration.user_profile_id:
+    if registration.status != RegistrationStatus.WAITING or not registration.user_profile_id:
         raise ValidationError("Registration is not awaiting a decision.")
     registration.status = outcome
     registration.decided_by = actor
@@ -112,11 +117,11 @@ def complete_registration(actor: User, registration_id: int) -> OrgRegistration:
     if not actor.is_staff or not actor.has_perm("webcaf.change_orgregistration"):
         raise PermissionDenied
     registration = OrgRegistration.objects.select_for_update().get(pk=registration_id)
-    if registration.status == Status.COMPLETED:
+    if registration.status == RegistrationStatus.COMPLETED:
         return registration
-    if registration.status != Status.APPROVED:
+    if registration.status != RegistrationStatus.APPROVED:
         raise ValidationError("Only an approved registration can be completed.")
-    registration.status = Status.COMPLETED
+    registration.status = RegistrationStatus.COMPLETED
     registration.completed_at = timezone.now()
     registration.save(update_fields=["status", "completed_at", "updated_at"])
     return registration
