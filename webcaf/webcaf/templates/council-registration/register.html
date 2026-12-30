@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}Register your council{{ block.super }}{% endblock %}
+
+{% block content %}
+    <div class="govuk-grid-row govuk-!-padding-top-6">
+        <div class="govuk-grid-column-two-thirds">
+            <h1 class="govuk-heading-l govuk-!-margin-bottom-4">Register your council</h1>
+            <p class="govuk-body">You have signed in. Before you can use this service, you need to register your council.</p>
+            <p class="govuk-body">We will use your email address to suggest your council. You can also request access to other councils if you need it.</p>
+            <p class="govuk-body">The Ministry of Housing, Communities and Local Government (MHCLG) will check your request before giving you access.</p>
+            <form method="post">
+                {% csrf_token %}
+                <button type="submit" class="govuk-button govuk-!-font-weight-bold govuk-!-margin-bottom-2" data-module="govuk-button">Continue</button>
+            </form>
+        </div>
+    </div>
+{% endblock %}

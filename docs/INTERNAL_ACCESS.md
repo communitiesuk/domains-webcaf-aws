@@ -26,10 +26,36 @@ profile associations are preserved. Inactive users cannot establish a session.
 
 New accounts follow the existing exact email-domain allowlist. An empty allowlist
 denies new automatic accounts. New users have an unusable password and receive no
-profile, organisation or role automatically. A user without a profile receives the
-existing 403 no-profile page. Existing users are not subjected to the new-account
+profile, organisation or role automatically. By default, a user without a profile receives
+the existing 403 no-profile page. Existing users are not subjected to the new-account
 domain check. Email is the linking identifier; durable provider-subject linking is
 not implemented.
+
+## First-time council registration (CS-962)
+
+For local Internal Access testing, set `COUNCIL_REGISTRATION_ENABLED=True` and
+restart the application. Keep this flag off in deployed environments until the
+registration status checks (CS-1002) and onward screens have been integrated.
+
+After successful sign-in, `/my-account/` checks the exact, normalised email domain
+for users without a profile. Only active links to councils count, including secondary
+domains. An unlisted domain still prevents automatic account creation.
+
+- No matches: go directly to the unlinked email step (CS-989).
+- One or more matches: show `/register-your-council/`. Continue takes multiple
+  matches to council selection (CS-985).
+- A single match leads to `/register-your-council/confirm/`. Yes retains the
+  council ID in the server-side session for CS-966. No clears the selection and
+  leads to CS-988. Neither answer changes membership, roles or permissions.
+
+The four onward URLs currently return the service unavailable page (HTTP 503)
+when enabled. Signing out or timing out ends the selection. The shared Beta banner
+uses the staging/production configuration; the Accessibility statement link follows
+`FOOTER_ACCESSIBILITY_STATEMENT_ENABLED`.
+
+Run `make behave FEATURE_TEST_ARGS="-i council_registration.feature"` to check
+the forms with a One Login simulator session in the isolated browser-test stack.
+`tests/test_internal_access_flow.py` covers the Internal Access callback and landing.
 
 ## Local setup
 

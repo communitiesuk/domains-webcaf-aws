@@ -6,7 +6,7 @@ from django.urls import include, path, reverse
 from requests import ConnectionError
 
 from webcaf.auth import EMAIL_DOMAIN_REJECTED_SESSION_KEY
-from webcaf.webcaf.models import AllowedEmailDomain, Organisation, UserProfile
+from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain, UserProfile
 from webcaf.webcaf.views.internal_access import InternalAccessCallbackView
 
 urlpatterns = [
@@ -121,6 +121,43 @@ class InternalAccessFlowTest(TestCase):
         self.assertEqual(self.client.session["_auth_user_id"], str(user.pk))
         self.assertIn(str(user.pk), " ".join(logs.output))
         self.assertNotIn(user.email, " ".join(logs.output))
+
+    @override_settings(
+        COUNCIL_REGISTRATION_ENABLED=True,
+        AUTHENTICATION_BACKENDS=("webcaf.auth.OIDCBackend", "django.contrib.auth.backends.ModelBackend"),
+        OIDC_RP_CLIENT_SECRET="test-secret",  # pragma: allowlist secret
+        OIDC_OP_TOKEN_ENDPOINT="https://example.test/token",
+        OIDC_OP_USER_ENDPOINT="https://example.test/userinfo",
+        OIDC_OP_JWKS_ENDPOINT="https://example.test/jwks",
+        OIDC_CREATE_USER=True,
+    )
+    def test_registration_only_follows_successful_authentication(self):
+        domain = AllowedEmailDomain.objects.create(domain="linked.example")
+        council = Organisation.objects.create(name="Matched Council", organisation_type="council", gss_code="E06000001")
+        OrganisationEmailDomain.objects.create(domain=domain, organisation=council)
+        AllowedEmailDomain.objects.create(domain="unlinked.example")
+        get_user_model().objects.create_user(username="existing", email="existing@unlisted.example")
+        for email, destination in (
+            ("new@linked.example", "register-your-council"),
+            ("new@unlinked.example", "email-not-linked-to-council"),
+            ("existing@unlisted.example", "email-not-linked-to-council"),
+            ("new@unlisted.example", "authentication-error"),
+        ):
+            self.client.logout()
+            self.callback_state()
+            with (
+                self.subTest(destination=destination),
+                patch("webcaf.auth.OIDCBackend.get_token", return_value={"access_token": "access", "id_token": "id"}),
+                patch("webcaf.auth.OIDCBackend.verify_token", return_value={"sub": "test-subject"}),
+                patch("webcaf.auth.OIDCBackend.get_userinfo", return_value={"email": email}),
+            ):
+                response = self.client.get("/oidc/callback/", {"code": "test-code", "state": "test-state"})
+                if destination != "authentication-error":
+                    self.assertRedirects(response, reverse("my-account"), fetch_redirect_response=False)
+                    response = self.client.get(response.url)
+                self.assertRedirects(response, reverse(destination), fetch_redirect_response=False)
+        self.assertFalse(get_user_model().objects.filter(email="new@unlisted.example").exists())
+        self.assertFalse(UserProfile.objects.exists())
 
     def test_invalid_state_remains_bad_request(self):
         self.callback_state()

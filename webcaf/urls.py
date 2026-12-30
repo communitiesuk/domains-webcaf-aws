@@ -79,6 +79,11 @@ from webcaf.webcaf.views.assessor.review_assessment import (
     ShowReportConfirmation,
 )
 from webcaf.webcaf.views.cookies import CookieSettingsView
+from webcaf.webcaf.views.council_registration import (
+    ConfirmCouncilView,
+    RegisterCouncilView,
+    registration_step_unavailable,
+)
 from webcaf.webcaf.views.feedback import FeedbackBackView, FeedbackSentView, FeedbackView
 from webcaf.webcaf.views.general import logout_view
 from webcaf.webcaf.views.one_login import OneLoginCallbackView
@@ -147,6 +152,12 @@ handler403 = "webcaf.session.permission_denied"
 
 urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),
+    path("register-your-council/", RegisterCouncilView.as_view(), name="register-your-council"),
+    path("register-your-council/confirm/", ConfirmCouncilView.as_view(), name="confirm-council"),
+    path("register-your-council/select/", registration_step_unavailable, name="select-councils"),
+    path("register-your-council/incorrect/", registration_step_unavailable, name="incorrect-council"),
+    path("register-your-council/email-not-linked/", registration_step_unavailable, name="email-not-linked-to-council"),
+    path("register-your-council/other-councils/", registration_step_unavailable, name="other-councils"),
     path("my-account/view-draft-assessments/", ViewDraftAssessmentsView.as_view(), name="view-draft-assessments"),
     path("my-organisation/<int:id>/", MyOrganisationView.as_view(), name="my-organisation"),
     path("view-organisations/", ChangeActiveProfileView.as_view(), name="view-organisations"),

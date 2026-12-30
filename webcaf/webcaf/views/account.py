@@ -1,9 +1,11 @@
+from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.generic import TemplateView
 
 from webcaf.webcaf.models import Assessment, System, UserProfile
+from webcaf.webcaf.utils.council_registration import registration_entry
 from webcaf.webcaf.utils.session import SessionUtil
 
 
@@ -77,6 +79,15 @@ class AccountView(LoginRequiredMixin, TemplateView):
         current_profile = self.get_or_pick_user_profile()
         if current_profile and current_profile.role in ["assessor", "reviewer"]:
             return redirect("review-list")
+
+        if (
+            not current_profile
+            and settings.COUNCIL_REGISTRATION_ENABLED
+            and settings.SSO_MODE == "internal-access"
+            and request.resolver_match.view_name == "my-account"
+        ):
+            destination, _ = registration_entry(request)
+            return redirect(destination)
 
         data = self.get_context_data(**kwargs)
         # Set a draft assessment as empty as we are starting a new flow
