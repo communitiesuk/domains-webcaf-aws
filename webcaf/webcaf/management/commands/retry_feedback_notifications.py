@@ -42,7 +42,9 @@ class Command(BaseCommand):
             counts["RetryAttempts"] += 1
             outcome = send_claimed_notification(feedback)
             counts[OUTCOME_METRICS[outcome.status]] += 1
-            # A broken client or key affects the whole run. Don't spend the remaining rows' attempts.
+            # Service-wide failures would spend the remaining rows' attempts needlessly.
+            if outcome.status == Status.FAILED and outcome.failure == NotifyFailureCategory.DAILY_LIMIT:
+                return "Notify daily quota reached. Feedback retry scan stopped."
             if outcome.failure in (NotifyFailureCategory.CLIENT_INITIALISATION, NotifyFailureCategory.AUTHENTICATION):
                 return "Check feedback notification client configuration"
         return None

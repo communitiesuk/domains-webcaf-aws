@@ -223,6 +223,10 @@ The ECS task definition must override the image's Gunicorn entrypoint with `["py
 - Only a confirmed connection-establishment failure or a documented rate or daily limit rejection (HTTP 429)
   schedules another send. It becomes due at the next midnight UTC, when the daily quota resets. The scheduler
   controls the actual off-peak run. A second invocation on the same UTC day cannot repeat a failed retry.
+- If Notify confirms the daily quota is exhausted (HTTP 429 with `TooManyRequestsError`), the command records
+  the rejection and stops before claiming another submission. The rejection counts as an attempt, including
+  a third attempt that requires review. Earlier results stand. Waiting submissions keep their attempt counts
+  and due dates. A short-term `RateLimitError` or an ambiguous quota response does not stop the scan.
 - Invalid requests, validation errors, authentication and client setup failures require correction. Server errors,
   read timeouts, other uncertain transport failures, unreadable responses and unexpected errors require review for
   possible acceptance. Successful acceptance or a populated `notified_at` always excludes a row.
@@ -254,9 +258,15 @@ Example after two retries:
   Use the latest snapshot. Reviewing a row does not remove it from the totals.
 - Exit **0** and `RetryRunCompleted=1` mean the scan finished, even if individual notifications failed. Exit
   **1** and `RetryRunCompleted=0` indicate disabled retries, missing or invalid configuration, client setup or
-  authentication failure, a processing error, or unavailable counts. The command stops on client setup or
-  authentication failure to protect the remaining attempts. Unavailable totals are omitted. Check ECS exit status
-  and scheduler invocation separately: a task that fails to start or is terminated may emit no summary.
+  authentication failure, a confirmed daily quota rejection, a processing error, or unavailable counts.
+  The command stops on client setup or authentication failure to protect the remaining attempts. Unavailable
+  totals are omitted. Check ECS exit status and scheduler invocation separately: a task that fails to start or
+  is terminated may emit no summary.
+- **Daily quota reached:** the partial summary includes the rejection in `RetryAttempts` and `RetryFailed`.
+  `OutstandingFailed` includes submissions still waiting. Wait for quota recovery before running again.
+  Only the current invocation stops; other workers and new runs can still claim waiting submissions.
+  Before enabling scheduled retries, confirm under CS-994 that the caller will not immediately relaunch the task
+  after this error.
 
 Support staff with `webcaf.view_feedback` can use **Django Admin → Feedback → Notification review → All requiring
 review**. Select **Not attempted** to see submissions with no recorded attempt, including historical rows with

@@ -192,6 +192,142 @@ class FeedbackRetriesTest(TestCase):
         self.assertIsNone(row.notification_next_retry_at)
         self.assertEqual(row.text, TEXT)
 
+    @freeze_time("2026-12-01 02:00:00")
+    def test_daily_limit_stops_before_claiming_the_next_submission(self):
+        first = due(notification_next_retry_at=timezone.now() - timedelta(hours=1))
+        waiting = due(notification_attempt_count=2)
+        before = Feedback.objects.filter(pk=waiting.pk).values().get()
+        output = StringIO()
+        with (
+            patch("webcaf.webcaf.notification.NotificationsAPIClient") as client,
+            self.assertLogs("webcaf.webcaf.notification", level="ERROR") as logs,
+        ):
+            send = client.return_value.send_email_notification
+            send.side_effect = api_error(429, "TooManyRequestsError", f"{TEXT} {EMAIL} {MAILBOX}")
+            with self.assertRaisesMessage(CommandError, "Notify daily quota reached") as error:
+                call_command(COMMAND, stdout=output)
+            send.assert_called_once()
+
+        first.refresh_from_db()
+        self.assertEqual(first.notification_status, Status.FAILED)
+        self.assertEqual(first.notification_failure, "daily_limit")
+        self.assertEqual(first.notification_attempt_count, 2)
+        self.assertEqual(first.notification_next_retry_at, datetime(2026, 12, 2, tzinfo=UTC))
+        self.assertEqual(first.notification_review_reason, "")
+        self.assertIsNone(first.notification_claim_token)
+        self.assertIsNone(first.notification_claimed_at)
+        self.assertEqual(Feedback.objects.filter(pk=waiting.pk).values().get(), before)
+
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["RetryRunCompleted"], 0)
+        self.assertEqual(result["RetryAttempts"], 1)
+        self.assertEqual(result["RetryFailed"], 1)
+        self.assertEqual(result["RetryAccepted"], 0)
+        self.assertEqual(result["RetryUnresolved"], 0)
+        self.assertEqual(result["OutstandingFailed"], 2)
+        self.assertEqual(result["OutstandingUnresolved"], 0)
+        self.assertEqual(result["StaleClaims"], 0)
+        self.assertEqual(result["ExhaustedNotifications"], 0)
+        self.assertEqual(result["ReviewRequired"], 0)
+        for value in (TEXT, EMAIL, MAILBOX):
+            self.assertNotIn(value, output.getvalue() + str(logs.output) + str(error.exception))
+
+    @freeze_time("2026-12-01 02:00:00")
+    def test_daily_limit_on_final_attempt_marks_exhausted_and_stops(self):
+        first = due(notification_attempt_count=2, notification_next_retry_at=timezone.now() - timedelta(hours=1))
+        waiting = due()
+        before = Feedback.objects.filter(pk=waiting.pk).values().get()
+        output = StringIO()
+        with patch("webcaf.webcaf.notification.NotificationsAPIClient") as client:
+            send = client.return_value.send_email_notification
+            send.side_effect = api_error(429, "TooManyRequestsError")
+            with self.assertRaisesMessage(CommandError, "Notify daily quota reached"):
+                call_command(COMMAND, stdout=output)
+            send.assert_called_once()
+
+        first.refresh_from_db()
+        self.assertEqual(first.notification_status, Status.FAILED)
+        self.assertEqual(first.notification_attempt_count, 3)
+        self.assertEqual(first.notification_review_reason, Review.EXHAUSTED)
+        self.assertIsNone(first.notification_next_retry_at)
+        self.assertIsNone(first.notification_claim_token)
+        self.assertIsNone(first.notification_claimed_at)
+        self.assertEqual(Feedback.objects.filter(pk=waiting.pk).values().get(), before)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["RetryRunCompleted"], 0)
+        self.assertEqual(result["RetryFailed"], 1)
+        self.assertEqual(result["ExhaustedNotifications"], 1)
+        self.assertEqual(result["ReviewRequired"], 1)
+
+    @freeze_time("2026-12-01 02:00:00")
+    def test_daily_limit_preserves_progress_and_only_pending_rows_send_after_recovery(self):
+        now = timezone.now()
+        accepted = due(notification_next_retry_at=now - timedelta(hours=2))
+        rejected = due(notification_next_retry_at=now - timedelta(hours=1))
+        waiting = due(notification_failure="daily_limit")
+        output = StringIO()
+        with patch("webcaf.webcaf.notification.NotificationsAPIClient") as client:
+            send = client.return_value.send_email_notification
+            send.side_effect = [{"id": "accepted"}, api_error(429, "TooManyRequestsError")]
+            with self.assertRaisesMessage(CommandError, "Notify daily quota reached"):
+                call_command(COMMAND, stdout=output)
+            self.assertEqual(send.call_count, 2)
+
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["RetryRunCompleted"], 0)
+        self.assertEqual(result["RetryAttempts"], 2)
+        self.assertEqual(result["RetryAccepted"], 1)
+        self.assertEqual(result["RetryFailed"], 1)
+        accepted.refresh_from_db()
+        rejected.refresh_from_db()
+        waiting.refresh_from_db()
+        self.assertEqual(accepted.notification_status, Status.ACCEPTED)
+        self.assertEqual(rejected.notification_failure, "daily_limit")
+        self.assertEqual(waiting.notification_attempt_count, 1)
+        self.assertEqual(waiting.notification_next_retry_at, now)
+
+        with freeze_time("2026-12-02 02:00:00"), patch("webcaf.webcaf.notification.NotificationsAPIClient") as client:
+            send = client.return_value.send_email_notification
+            send.return_value = {"id": "accepted"}
+            recovered = run_command()
+            self.assertEqual(recovered["RetryRunCompleted"], 1)
+            self.assertEqual(recovered["RetryAccepted"], 2)
+            self.assertEqual(run_command()["RetryAttempts"], 0)
+            self.assertEqual(send.call_count, 2)
+
+        for row, attempts in ((accepted, 2), (rejected, 3), (waiting, 2)):
+            row.refresh_from_db()
+            self.assertEqual(row.notification_status, Status.ACCEPTED)
+            self.assertEqual(row.notification_attempt_count, attempts)
+        self.assertEqual(accepted.notified_at, now)
+
+    @freeze_time("2026-12-01 02:00:00")
+    def test_ambiguous_daily_limit_and_short_term_rate_limit_do_not_stop_the_scan(self):
+        now = timezone.now()
+        ambiguous = due(notification_next_retry_at=now - timedelta(hours=2))
+        limited = due(notification_next_retry_at=now - timedelta(hours=1))
+        last = due()
+        with patch("webcaf.webcaf.notification.NotificationsAPIClient") as client:
+            client.return_value.send_email_notification.side_effect = [
+                api_error(400, "TooManyRequestsError"),
+                api_error(429, "RateLimitError"),
+                {"id": "accepted"},
+            ]
+            result = run_command()
+
+        self.assertEqual(result["RetryRunCompleted"], 1)
+        self.assertEqual(result["RetryAttempts"], 3)
+        ambiguous.refresh_from_db()
+        limited.refresh_from_db()
+        last.refresh_from_db()
+        self.assertEqual(ambiguous.notification_status, Status.UNRESOLVED)
+        self.assertEqual(ambiguous.notification_review_reason, Review.AMBIGUOUS)
+        self.assertIsNone(ambiguous.notification_next_retry_at)
+        self.assertEqual(limited.notification_status, Status.FAILED)
+        self.assertEqual(limited.notification_failure, "rate_limit")
+        self.assertEqual(limited.notification_next_retry_at, datetime(2026, 12, 2, tzinfo=UTC))
+        self.assertEqual(last.notification_status, Status.ACCEPTED)
+
     def test_mixed_run_is_ordered_and_private_even_when_errors_echo_inputs(self):
         earlier = timezone.now() - timedelta(hours=1)
         due(text="Later", notification_failure="daily_limit")
