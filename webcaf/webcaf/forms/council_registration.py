@@ -11,3 +11,12 @@ class ConfirmCouncilForm(forms.Form):
         super().__init__(*args, **kwargs)
         message = f"Select 'Yes, this is my council' if {council_name} is your council"
         self.fields["confirmation"].error_messages.update(required=message, invalid_choice=message)
+
+
+class OtherCouncilsForm(forms.Form):
+    message = "Select yes if you need access to any other councils"
+    other_councils = forms.ChoiceField(
+        choices=[("yes", "Yes"), ("no", "No")],
+        widget=forms.RadioSelect,
+        error_messages={"required": message, "invalid_choice": message},
+    )

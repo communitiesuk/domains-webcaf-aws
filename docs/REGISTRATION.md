@@ -41,6 +41,28 @@ must satisfy the agreed access rules. Active profiles are still subject to
 organisation and role checks. Keep the registration flow separate from
 OrgAccessRequest, which will represent an individual's request to join.
 
+## Other councils (CS-966)
+
+Screen 28 uses the server-side session. `CONFIRMED_COUNCIL` identifies the
+primary council. `NEEDS_OTHER_COUNCILS` is absent until a valid answer, then
+`True` or `False`. Screen 29 (CS-985) should store validated additional council
+IDs in `ADDITIONAL_COUNCILS`, excluding the primary council. A No answer removes
+only those extra selections. This step never creates or edits a profile, draft,
+access request or role.
+
+Link to `other-councils` without a query string for normal navigation. For
+Change Other councils use `?change=first` from Screen 04 or `?change=join` from
+Screen 05. Change requires an existing answer and the claimant's in-progress
+draft for the confirmed council. Back returns to that originating review page;
+otherwise it returns to confirmation.
+
+On Continue, `review_destination` checks the updated selection: multiple
+councils go to Screen 24, a live council registration (including one waiting
+for approval) to Screen 05, and a first registration to Screen 04. If Yes
+requires new selections, Screen 29 receives the same `change` parameter and
+must complete selection before returning to review. The destination screens
+are reserved for CS-963, CS-981, CS-985 and CS-986.
+
 ## Assumptions requiring confirmation
 
 - One registration per profile. Multiple claimants can save drafts. Only one

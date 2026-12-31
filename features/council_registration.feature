@@ -21,7 +21,34 @@ Feature: First-time council registration
     Then the council error summary has focus and links to the first answer
     When the claimant confirms the council using the keyboard
     Then the claimant reaches the "other-councils" registration step
+    And the other councils question has no answer
+    When click button with text "Continue"
+    Then the claimant reaches the "other-councils" registration step
+    And the other councils error summary has focus and links to the first answer
+    When the claimant selects Yes using the keyboard
+    Then the claimant reaches the "select-other-councils" registration step
     And User profile model with email "claimant@cs962.example.gov.uk" should not exist
+
+  Scenario: Back from the other councils error returns to the confirmed council
+    When the claimant opens registration with 1 matching council
+    And click button with text "Continue"
+    And select radio with value "yes"
+    And click button with text "Continue"
+    And click button with text "Continue"
+    And click link with text "Back"
+    Then the claimant reaches the "confirm" registration step
+    When click button with text "Continue"
+    Then the other councils question has no answer
+    When select radio with value "no"
+    And click button with text "Continue"
+    Then the claimant reaches the "your-details" registration step
+    And User profile model with email "claimant@cs962.example.gov.uk" should not exist
+    When the claimant revisits the other councils question
+    Then the saved other councils answer is "No"
+    When click link with text "Back"
+    Then the claimant reaches the "confirm" registration step
+    When click button with text "Continue"
+    Then the saved other councils answer is "No"
 
   Scenario: The suggested council is incorrect
     When the claimant opens registration with 1 matching council

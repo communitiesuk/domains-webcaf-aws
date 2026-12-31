@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.views.generic import TemplateView
 
 from webcaf.webcaf.models import Assessment, System, UserProfile
-from webcaf.webcaf.utils.council_registration import CONFIRMED_COUNCIL, registration_entry
+from webcaf.webcaf.utils.council_registration import clear_council_selection, registration_entry
 from webcaf.webcaf.utils.permission import PermissionUtil
 from webcaf.webcaf.utils.session import SessionUtil
 
@@ -87,7 +87,7 @@ class AccountView(LoginRequiredMixin, TemplateView):
 
         current_profile = self.get_or_pick_user_profile()
         if current_profile:
-            request.session.pop(CONFIRMED_COUNCIL, None)
+            clear_council_selection(request)
             if current_profile.role in ["assessor", "reviewer"]:
                 return redirect("review-list")
         elif (

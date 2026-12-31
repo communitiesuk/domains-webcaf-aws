@@ -37,11 +37,11 @@ For local Internal Access testing, set `COUNCIL_REGISTRATION_ENABLED=True` and
 restart the application. Keep this flag off in deployed environments until the
 registration status pages and onward screens are available.
 
-Opening My Account with an active profile clears any saved registration council
+Opening My Account with an active profile clears any saved registration choices
 and continues to the usual dashboard or review list. A pending profile grants
 no access, even when it has a role.
 
-For users without an active profile, My Account and both registration forms
+For users without an active profile, My Account and the registration forms
 check the [claimant's registration history](REGISTRATION.md) before matching the
 email domain. A submission clears any previous council selection and redirects
 to the appropriate page under `/register-your-council/status/`: `pending/`,
@@ -57,10 +57,16 @@ account creation.
 - One or more matches: show `/register-your-council/`. Continue takes multiple
   matches to council selection (CS-985).
 - A single match leads to `/register-your-council/confirm/`. Yes retains the
-  council ID in the server-side session for CS-966. No clears the selection and
-  leads to CS-988. Neither answer changes membership, roles or permissions.
+  council ID in the server-side session and opens `/register-your-council/other-councils/`
+  (CS-966). No clears the selection and leads to CS-988. Neither answer changes
+  membership, roles or permissions.
+- The other councils question requires the confirmed council to remain the sole
+  match. Yes continues to additional council selection (CS-985); No clears any
+  additional selections for this request and continues to Your details (CS-963).
+  Back retains saved answers. See [Change navigation](REGISTRATION.md#other-councils-cs-966).
 
-The status pages and four onward URLs currently return the service unavailable page (HTTP 503)
+The status, council selection, personal details and review destinations are
+reserved and currently return the service unavailable page (HTTP 503)
 when enabled. Signing out or timing out ends the selection. The shared Beta banner
 uses the staging/production configuration; the Accessibility statement link follows
 `FOOTER_ACCESSIBILITY_STATEMENT_ENABLED`.

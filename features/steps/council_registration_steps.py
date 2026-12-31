@@ -48,6 +48,44 @@ def council_error_focus(context):
     expect(page.get_by_role("radio", name="Yes, this is my council")).to_be_focused()
 
 
+@then("the other councils question has no answer")
+def unanswered_other_councils(context):
+    page = context.page
+    question = "Do you need access to any other councils?"
+    expect(page).to_have_title(f"{question} – Assess and manage your council’s cyber resilience – GOV.UK")
+    expect(page.get_by_role("heading", name=question, level=1)).to_be_visible()
+    group = page.get_by_role("group", name=question)
+    expect(group.get_by_role("radio", name="Yes")).not_to_be_checked()
+    expect(group.get_by_role("radio", name="No")).not_to_be_checked()
+
+
+@then("the other councils error summary has focus and links to the first answer")
+def other_councils_error_focus(context):
+    page = context.page
+    expect(page).to_have_title(
+        "Error: Do you need access to any other councils? – Assess and manage your council’s cyber resilience – GOV.UK"
+    )
+    summary = page.locator(".govuk-error-summary")
+    expect(summary).to_be_focused()
+    message = "Select yes if you need access to any other councils"
+    expect(page.locator("#other-councils-error")).to_contain_text(message)
+    page.keyboard.press("Tab")
+    expect(summary.get_by_role("link", name=message)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("radio", name="Yes", exact=True)).to_be_focused()
+
+
+@when("the claimant revisits the other councils question")
+def revisit_other_councils(context):
+    context.page.goto(context.config.userdata["base_url"] + "/register-your-council/other-councils/")
+
+
+@then('the saved other councils answer is "{answer}"')
+def saved_other_councils(context, answer):
+    expect(context.page.get_by_role("radio", name=answer, exact=True)).to_be_checked()
+
+
+@when("the claimant selects Yes using the keyboard")
 @when("the claimant confirms the council using the keyboard")
 def keyboard_confirmation(context):
     context.page.keyboard.press("Space")
