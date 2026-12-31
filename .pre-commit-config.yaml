@@ -64,7 +64,7 @@ repos:
           - govuk-frontend-django
           - django-storages
           - django-cors-headers
-          - notifications-python-client
+          - 'notifications-python-client==13.0.0'  # Keep in sync with uv.lock.
           - markdown
           - types-Markdown
           - django-csp
