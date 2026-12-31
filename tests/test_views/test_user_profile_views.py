@@ -639,6 +639,15 @@ class TestUserProfileView(BaseViewTest):
         self.assertIn("This user no longer exists", response.context["error_message"]["paragraphs"][0])
         self.assertTrue(response.context["user_doesnt_exist"])
 
+    def test_direct_removal_post_cannot_delete_pending_profile(self):
+        self.target_profile.access_status = UserProfile.AccessStatus.PENDING
+        self.target_profile.save(update_fields=["access_status"])
+        url = reverse("remove-profile", kwargs={"user_profile_id": self.target_profile.pk})
+        response = self.client.post(url, {"action": "confirm"})
+        self.assertEqual(response.status_code, 403)
+        self.target_profile.refresh_from_db()
+        self.assertEqual(self.target_profile.access_status, UserProfile.AccessStatus.PENDING)
+
     def test_membership_removal_revokes_roles_as_the_requesting_lead(self):
         self.test_organisation.organisation_type = "mhclg"
         self.test_organisation.save(update_fields=["organisation_type"])

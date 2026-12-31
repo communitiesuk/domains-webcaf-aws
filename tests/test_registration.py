@@ -157,7 +157,30 @@ class RegistrationTests(TestCase):
         self.assertEqual(rejected.decided_by, self.actor)
         self.assertEqual(rejected.decision_comment, "Offline review")
         self.assertEqual(rejected.status, Status.NOT_APPROVED)
-        self.assertIsNone(registration_for(self.user, self.council.pk))
+        self.assertEqual(rejected.claimant_id, self.user.pk)
+        state = registration_for(self.user, self.council.pk)
+        self.assertEqual(state["status"], Status.NOT_APPROVED)
+        self.assertNotIn("decision_comment", state)
+        with self.assertRaises(ValidationError):
+            save_details(self.user, self.council.pk, full_name="Retry")
+        self.assertFalse(UserProfile.objects.filter(user=self.user, organisation=self.council).exists())
+        other = save_details(self.other, self.council.pk, full_name="Other")
+        self.assertTrue(submit_registration(self.other, other.pk)[1])
+        save_details(self.user, self.second.pk, full_name="Another council")
+
+    def test_rejection_blocks_submission_of_a_replacement_draft(self):
+        submit_registration(self.user, self.draft.pk)
+        rejected, _ = record_decision(self.actor, self.draft.pk, outcome=Status.NOT_APPROVED)
+        rejected.user_profile.delete()
+        profile = UserProfile.objects.create(user=self.user, organisation=self.council)
+        replacement = OrgRegistration.objects.create(
+            claimant=self.user, user_profile=profile, organisation=self.council
+        )
+        with self.assertRaises(ValidationError):
+            submit_registration(self.user, replacement.pk)
+        replacement.refresh_from_db()
+        self.assertIsNone(replacement.submitted_at)
+        self.assertEqual(registration_for(self.user, self.council.pk)["status"], Status.NOT_APPROVED)
 
     def test_competing_claimant_and_unique_constraint(self):
         other = save_details(self.other, self.council.pk, full_name="Other")
@@ -221,7 +244,40 @@ class RegistrationMigrationTests(TransactionTestCase):
         grant = old.get_model("webcaf", "UserProfileRole").objects.create(
             user_profile=profile, organisation=council, user_role=role
         )
-        upgraded = migrate([("webcaf", "0050_pending_profile_default")])
+
+        def legacy_profile(username, legacy_role):
+            owner = old.get_model("auth", "User").objects.create(username=username)
+            return old.get_model("webcaf", "UserProfile").objects.create(
+                user=owner, organisation=council, role=legacy_role
+            )
+
+        legacy = legacy_profile("legacy", "organisation_user")
+        assigned = legacy_profile("assigned", None)
+        old.get_model("webcaf", "UserProfileRole").objects.create(
+            user_profile=assigned, organisation=council, user_role=role
+        )
+        unassigned = [legacy_profile("null", None), legacy_profile("empty", ""), legacy_profile("unknown", "unknown")]
+        interim = migrate([("webcaf", "0050_pending_profile_default")])
+        pending_owner = interim.get_model("auth", "User").objects.create(username="pending")
+        pending_profile = interim.get_model("webcaf", "UserProfile").objects.create(
+            user=pending_owner, organisation_id=council.pk, role="organisation_user"
+        )
+        interim.get_model("webcaf", "UserProfileRole").objects.create(
+            user_profile=pending_profile, organisation_id=council.pk, user_role_id=role.pk
+        )
+        registration = interim.get_model("webcaf", "OrgRegistration").objects.create(
+            user_profile_id=unassigned[0].pk, organisation_id=council.pk, status="not_approved"
+        )
+        upgraded = migrate([("webcaf", "0051_registration_claimant_and_access")])
+        self.assertEqual(
+            upgraded.get_model("webcaf", "OrgRegistration").objects.get(pk=registration.pk).claimant_id,
+            unassigned[0].user_id,
+        )
+        statuses = dict(upgraded.get_model("webcaf", "UserProfile").objects.values_list("pk", "access_status"))
+        for granted in (legacy, assigned):
+            self.assertEqual(statuses[granted.pk], "active")
+        for pending in [*unassigned, pending_profile]:
+            self.assertEqual(statuses[pending.pk], "pending")
         updated = upgraded.get_model("webcaf", "UserProfile").objects.get(pk=profile.pk)
         self.assertEqual(updated.access_status, "active")
         self.assertEqual(updated.role, "organisation_lead")

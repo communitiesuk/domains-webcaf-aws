@@ -6,7 +6,7 @@ selection rules before passing its ID to the service. Registration status pages
 must use claimant ownership, independently of active council selection.
 
 * `save_details` creates or updates a draft for a pending profile. It never
-  overwrites an active profile. Migration 0049 preserves existing access.
+  overwrites an active profile. Migration 0049 initially marked all profiles active.
   Migration 0050 defaults new profiles to pending. Authorised provisioning through
   Django Admin and the existing user management form explicitly creates active
   profiles. A duplicate add leaves a pending profile unchanged and directs the administrator to support.
@@ -43,7 +43,10 @@ OrgAccessRequest, which will represent an individual's request to join.
 - One registration per profile. Multiple claimants can save drafts. Only one
   waiting, approved or completed registration per council is permitted.
   A rejection releases the council for another claimant, without permitting
-  the rejected profile to resubmit.
+  the rejected claimant to resubmit for that council. The claimant user ID
+  survives profile removal, so the original user can still see their rejection.
+  Deleting the user account clears the claimant reference. The restriction
+  applies to the same user account, without storing a second email address.
 - Profile deletion during review is protected to avoid an unreviewable
   registration. Otherwise Django clears only the profile reference. The council,
   timestamps, decision and comment remain. Deleting a reviewer clears their
@@ -53,6 +56,19 @@ OrgAccessRequest, which will represent an individual's request to join.
   CS-877. No new registration pages, Django Admin actions or emails are wired.
 - Keep profile details out of history copies. Use sensitive POST handling in
   future views and verify monitoring with the actual route and field names.
+
+## Upgrading through 0051
+
+Apply through 0051 before serving traffic. This migration backfills claimant IDs
+from linked profiles. If a rejected registration has already lost its profile,
+the migration stops. Reconcile ownership from verified records before retrying.
+Do not infer the claimant from the organisation alone.
+
+0051 keeps an active profile eligible if it has a recognised legacy role or a
+UserProfileRole assignment. All other active profiles become pending. Review
+any roleless profiles with the service owner before rollout. Pending profiles
+remain pending even with an assignment. Reversing 0051 does not restore
+eligibility or retain detached claimant IDs.
 
 ## Verification
 

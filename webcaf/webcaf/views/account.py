@@ -1,9 +1,11 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.generic import TemplateView
 
 from webcaf.webcaf.models import Assessment, System, UserProfile
+from webcaf.webcaf.utils.permission import PermissionUtil
 from webcaf.webcaf.utils.session import SessionUtil
 
 
@@ -21,6 +23,8 @@ class AccountView(LoginRequiredMixin, TemplateView):
 
     template_name = "user-pages/my-account.html"
 
+    requires_assessment_access = False
+
     def get_context_data(self, **kwargs):
         """
         Get the current user's profile and set the session variables.
@@ -35,6 +39,11 @@ class AccountView(LoginRequiredMixin, TemplateView):
             data["current_profile"] = current_profile
             data["profile_count"] = self.request.session.get("profile_count", 1)
             data["system_count"] = System.objects.filter(organisation=data["current_profile"].organisation).count()
+            if not PermissionUtil.current_user_can_view_assessments(current_profile):
+                if self.requires_assessment_access:
+                    raise PermissionDenied
+                data.update(draft_assessments=[], submitted_assessments=[], completed_assessment_count=0)
+                return data
             all_assessments = list(
                 Assessment.objects.filter(
                     system__organisation=data["current_profile"].organisation, status__in=["draft", "submitted"]
@@ -99,6 +108,7 @@ class ViewDraftAssessmentsView(AccountView):
     :type template_name: str
     """
 
+    requires_assessment_access = True
     template_name = "user-pages/draft-assessments.html"
 
     def get_context_data(self, **kwargs):

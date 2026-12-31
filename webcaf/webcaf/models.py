@@ -623,6 +623,9 @@ LIVE_REGISTRATION_STATUSES = (RegistrationStatus.WAITING, RegistrationStatus.APP
 class OrgRegistration(models.Model):
     Status = RegistrationStatus
 
+    # Keep the claimant identifiable after their council profile is removed.
+    claimant = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name="+", editable=False)
+
     organisation = models.ForeignKey(Organisation, on_delete=models.PROTECT)
     user_profile = models.ForeignKey(
         UserProfile, null=True, on_delete=detach_registration_profile, related_name="registrations"

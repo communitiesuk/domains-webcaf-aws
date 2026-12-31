@@ -137,6 +137,9 @@ def remove_membership(user_profile_id: int, actor: User, *, acting_profile_id: i
             raise PermissionDenied("You are not allowed to delete this user profile in a different organisation.")
         raise ValidationError("The profile changed. Reload it before granting or removing roles.")
 
+    if not profile.has_access:
+        raise PermissionDenied("Pending profiles cannot be removed through user management.")
+
     # Use fresh database rows, not a potentially prefetched assignment cache.
     for assignment in UserProfileRole.objects.filter(user_profile_id=profile.pk).order_by("pk"):
         assignment._history_user = actor

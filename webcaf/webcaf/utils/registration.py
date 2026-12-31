@@ -3,6 +3,7 @@
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -26,14 +27,26 @@ def _require_user(user: User):
 
 def _owned(user: User):
     _require_user(user)
-    return OrgRegistration.objects.filter(user_profile__user=user)
+    return OrgRegistration.objects.filter(claimant=user, user_profile__user=user)
+
+
+def _rejections(user: User, organisation_id: int):
+    return OrgRegistration.objects.filter(
+        claimant=user, organisation_id=organisation_id, status=RegistrationStatus.NOT_APPROVED
+    )
+
+
+def _check_resubmission(user: User, organisation_id: int):
+    if _rejections(user, organisation_id).exists():
+        raise ValidationError("A rejected registration cannot be resubmitted.")
 
 
 def registration_for(user: User, organisation_id: int):
     """Claimant-facing state excludes internal reviewer information."""
+    attached = _owned(user).filter(organisation_id=organisation_id)
     return (
-        _owned(user)
-        .filter(organisation_id=organisation_id)
+        (attached | _rejections(user, organisation_id))
+        .order_by(F("decided_at").desc(nulls_last=True), "-pk")
         .values("id", "organisation_id", "status", "submitted_at", "completed_at")
         .first()
     )
@@ -45,15 +58,16 @@ def save_details(user: User, organisation_id: int, *, full_name: str, job_title:
     """Persist a validated Screen 03 draft for a council selected by the registration journey."""
     _require_user(user)
     council = Organisation.objects.select_for_update().get(pk=organisation_id, organisation_type="council")
+    _check_resubmission(user, council.pk)
     profile, _ = UserProfile.objects.select_for_update().get_or_create(
         organisation=council, user=user, defaults={"access_status": UserProfile.AccessStatus.PENDING}
     )
     if profile.has_access:
         raise ValidationError("An active profile already exists.")
     registration, _ = OrgRegistration.objects.select_for_update().get_or_create(
-        user_profile=profile, organisation=council
+        user_profile=profile, organisation=council, defaults={"claimant": user}
     )
-    if registration.status != RegistrationStatus.IN_PROGRESS:
+    if registration.claimant_id != user.pk or registration.status != RegistrationStatus.IN_PROGRESS:
         raise ValidationError("Only draft registration details can be edited.")
     profile.full_name = full_name.strip()
     profile.job_title = job_title.strip()
@@ -73,6 +87,7 @@ def submit_registration(user: User, registration_id: int) -> tuple[int, bool]:
     registration = owned.select_for_update().get(pk=registration_id, organisation_id=council_id)
     if registration.submitted_at is not None:
         return registration.pk, False
+    _check_resubmission(user, council_id)
     if registration.status != RegistrationStatus.IN_PROGRESS or registration.user_profile.has_access:
         raise ValidationError("Registration cannot be submitted.")
     if OrgRegistration.objects.filter(organisation_id=council_id, status__in=LIVE_REGISTRATION_STATUSES).exists():
