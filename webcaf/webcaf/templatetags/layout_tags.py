@@ -12,14 +12,16 @@ register = template.Library()
 SERVICE_NAME = "Assess and manage your council's cyber resilience"
 
 
-@register.simple_tag()
-def service_name() -> str:
+@register.simple_tag(takes_context=True)
+def service_name(context) -> str:
     """
     The service name for the header.
 
     A tag rather than a context processor, so it also works on pages rendered
     without a request, such as the 500 error page.
     """
+    if context.get("council_registration"):
+        return SERVICE_NAME.replace("'", "’")
     return SERVICE_NAME
 
 

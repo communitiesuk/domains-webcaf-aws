@@ -5,3 +5,6 @@ from webcaf.settings import *  # noqa: F403
 DEBUG = False
 SESSION_COOKIE_SECURE = False
 CSRF_COOKIE_SECURE = False
+# Exercise the registration forms with a simulator session in the disposable browser-test stack.
+# Automatic landing remains specific to Internal Access.
+COUNCIL_REGISTRATION_ENABLED = True

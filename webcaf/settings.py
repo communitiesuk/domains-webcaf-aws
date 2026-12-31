@@ -635,6 +635,8 @@ SEND_ASSESSMENT_COMPLETION_EMAILS = ENVIRONMENT in ["staging", "prod"]
 
 # Hide the Accessibility statement footer link until its content is approved.
 FOOTER_ACCESSIBILITY_STATEMENT_ENABLED = env.bool("FOOTER_ACCESSIBILITY_STATEMENT_ENABLED", default=False)
+# Keep registration off until the status pages and onward journeys are available.
+COUNCIL_REGISTRATION_ENABLED = SSO_MODE == "internal-access" and env.bool("COUNCIL_REGISTRATION_ENABLED", default=False)
 # Select the notice shown at /public/privacy/. The footer link is always visible.
 FOOTER_PRIVACY_NOTICE_ENABLED = env.bool("FOOTER_PRIVACY_NOTICE_ENABLED", default=False)
 

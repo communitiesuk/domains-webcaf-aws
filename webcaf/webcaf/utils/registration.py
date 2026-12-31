@@ -1,4 +1,4 @@
-"""Council registration writes. Callers supply the authenticated actor, never a posted user ID."""
+"""Council registration services. Callers supply the authenticated actor, never a posted user ID."""
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -30,22 +30,32 @@ def _owned(user: User):
     return OrgRegistration.objects.filter(claimant=user, user_profile__user=user)
 
 
-def _rejections(user: User, organisation_id: int):
-    return OrgRegistration.objects.filter(
-        claimant=user, organisation_id=organisation_id, status=RegistrationStatus.NOT_APPROVED
-    )
+def _rejections(user: User):
+    return OrgRegistration.objects.filter(claimant=user, status=RegistrationStatus.NOT_APPROVED)
 
 
 def _check_resubmission(user: User, organisation_id: int):
-    if _rejections(user, organisation_id).exists():
+    if _rejections(user).filter(organisation_id=organisation_id).exists():
         raise ValidationError("A rejected registration cannot be resubmitted.")
+
+
+def _claimant_registrations(user: User):
+    # Rejections remain visible to the original claimant after profile removal.
+    return _owned(user) | _rejections(user)
+
+
+def submitted_registration_statuses(user: User) -> list[str]:
+    """Keep one status per submission, even when several councils have the same status."""
+    return list(
+        _claimant_registrations(user).exclude(status=RegistrationStatus.IN_PROGRESS).values_list("status", flat=True)
+    )
 
 
 def registration_for(user: User, organisation_id: int):
     """Claimant-facing state excludes internal reviewer information."""
-    attached = _owned(user).filter(organisation_id=organisation_id)
     return (
-        (attached | _rejections(user, organisation_id))
+        _claimant_registrations(user)
+        .filter(organisation_id=organisation_id)
         .order_by(F("decided_at").desc(nulls_last=True), "-pk")
         .values("id", "organisation_id", "status", "submitted_at", "completed_at")
         .first()
