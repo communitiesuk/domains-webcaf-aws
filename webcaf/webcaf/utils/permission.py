@@ -19,7 +19,7 @@ class PermissionUtil:
         :return: A boolean value indicating whether the user has the permission to create a system.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor"]
+        return user_profile and user_profile.has_access and user_profile.role in ["cyber_advisor"]
 
     @staticmethod
     def current_user_can_view_systems(user_profile: UserProfile):
@@ -37,7 +37,7 @@ class PermissionUtil:
             to view systems.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor"]
+        return user_profile and user_profile.has_access and user_profile.role in ["cyber_advisor"]
 
     @staticmethod
     def current_user_can_create_user(user_profile: UserProfile):
@@ -50,7 +50,7 @@ class PermissionUtil:
         :return: A boolean indicating whether the user has creation permissions
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor", "organisation_lead"]
+        return user_profile and user_profile.has_access and user_profile.role in ["cyber_advisor", "organisation_lead"]
 
     @staticmethod
     def current_user_can_delete_user(user_profile: UserProfile):
@@ -64,7 +64,7 @@ class PermissionUtil:
             False otherwise.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor", "organisation_lead"]
+        return user_profile and user_profile.has_access and user_profile.role in ["cyber_advisor", "organisation_lead"]
 
     @staticmethod
     def current_user_can_view_users(user_profile: UserProfile):
@@ -80,7 +80,7 @@ class PermissionUtil:
         :return: A boolean indicating whether the current user can view users.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor", "organisation_lead"]
+        return user_profile and user_profile.has_access and user_profile.role in ["cyber_advisor", "organisation_lead"]
 
     @staticmethod
     def current_user_can_start_assessment(user_profile: UserProfile):
@@ -98,7 +98,7 @@ class PermissionUtil:
         :return: A boolean value indicating whether the user can start an assessment.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["organisation_lead"]
+        return user_profile and user_profile.has_access and user_profile.role in ["organisation_lead"]
 
     @staticmethod
     def current_user_can_view_assessments(user_profile: UserProfile):
@@ -116,7 +116,11 @@ class PermissionUtil:
             assessments, False otherwise.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["cyber_advisor", "organisation_lead", "organisation_user"]
+        return (
+            user_profile
+            and user_profile.has_access
+            and user_profile.role in ["cyber_advisor", "organisation_lead", "organisation_user"]
+        )
 
     @staticmethod
     def current_user_can_edit_assessments(user_profile: UserProfile):
@@ -134,7 +138,9 @@ class PermissionUtil:
             assessments, False otherwise.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["organisation_lead", "organisation_user"]
+        return (
+            user_profile and user_profile.has_access and user_profile.role in ["organisation_lead", "organisation_user"]
+        )
 
     @staticmethod
     def current_user_can_submit_assessment(user_profile: UserProfile):
@@ -151,7 +157,7 @@ class PermissionUtil:
             otherwise False.
         :rtype: bool
         """
-        return user_profile and user_profile.role in ["organisation_lead"]
+        return user_profile and user_profile.has_access and user_profile.role in ["organisation_lead"]
 
     @staticmethod
     def current_user_can_view_submitted_assessment(user_profile: UserProfile):
@@ -168,9 +174,14 @@ class PermissionUtil:
             otherwise False.
         :rtype: bool
         """
-        return user_profile and user_profile.role in [
-            "organisation_lead",
-        ]
+        return (
+            user_profile
+            and user_profile.has_access
+            and user_profile.role
+            in [
+                "organisation_lead",
+            ]
+        )
 
     @classmethod
     def current_user_can_create_review(cls, user_profile):
@@ -180,12 +191,17 @@ class PermissionUtil:
         :param user_profile:
         :return:
         """
-        return user_profile and user_profile.role in [
-            "cyber_advisor",
-            "organisation_lead",
-            "assessor",
-            "reviewer",
-        ]
+        return (
+            user_profile
+            and user_profile.has_access
+            and user_profile.role
+            in [
+                "cyber_advisor",
+                "organisation_lead",
+                "assessor",
+                "reviewer",
+            ]
+        )
 
     @classmethod
     def current_user_can_view_tips(cls, user_profile: UserProfile) -> bool:
@@ -195,11 +211,16 @@ class PermissionUtil:
         :param user_profile:
         :return:
         """
-        return user_profile is not None and user_profile.role in [
-            "cyber_advisor",
-            "organisation_lead",
-            "organisation_user",
-        ]
+        return (
+            user_profile is not None
+            and user_profile.has_access
+            and user_profile.role
+            in [
+                "cyber_advisor",
+                "organisation_lead",
+                "organisation_user",
+            ]
+        )
 
 
 class UserRoleCheckMixin(LoginRequiredMixin):

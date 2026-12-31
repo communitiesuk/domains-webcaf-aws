@@ -101,13 +101,19 @@ class TestReviewIndexVisibility(BaseViewTest):
             username=self.email_from_username_and_org("assessor", self.organisation_name)
         )
         assessor_profile, _ = UserProfile.objects.get_or_create(
-            user=assessor_user, organisation=self.org, role="assessor"
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=assessor_user,
+            organisation=self.org,
+            role="assessor",
         )
         reviewer_user, _ = User.objects.get_or_create(
             username=self.email_from_username_and_org("reviewer", self.organisation_name)
         )
         reviewer_profile, _ = UserProfile.objects.get_or_create(
-            user=reviewer_user, organisation=self.org, role="reviewer"
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=reviewer_user,
+            organisation=self.org,
+            role="reviewer",
         )
 
         # Create another review under assessor_b (should not be visible to above users)
@@ -245,7 +251,12 @@ class TestReviewModifyLoggingAndAccess(BaseViewTest):
         auser, _ = User.objects.get_or_create(
             username=self.email_from_username_and_org("assessor_view", self.organisation_name)
         )
-        aprofile, _ = UserProfile.objects.get_or_create(user=auser, organisation=self.org, role="assessor")
+        aprofile, _ = UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=auser,
+            organisation=self.org,
+            role="assessor",
+        )
 
         client = Client()
         client.force_login(auser)

@@ -113,6 +113,7 @@ def assign_user_profile(context, user_name, role, organisation_name):
         from webcaf.webcaf.models import Organisation, UserProfile
 
         return UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
             user=User.objects.get(email=user_name),
             organisation=Organisation.objects.get(name=organisation_name),
             role=UserProfile.get_role_id(role),

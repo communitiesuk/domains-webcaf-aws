@@ -21,7 +21,12 @@ class TestGetTipForUserIntegration(TestCase):
         self.org2 = Organisation.objects.create(name="Org 2")
 
         self.user1 = User.objects.create_user(username="user1@org1.com")
-        self.profile1 = UserProfile.objects.create(user=self.user1, organisation=self.org1, role="organisation_lead")
+        self.profile1 = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.user1,
+            organisation=self.org1,
+            role="organisation_lead",
+        )
 
         self.config = Configuration.objects.create(name="Default Config")
 

@@ -46,7 +46,9 @@ def _login_with_role(test_case, role_key: str, org_name: str | None = None) -> t
     if not user:
         user, _ = User.objects.get_or_create(username=test_case.email_from_username_and_org(role_key, org_name))
         org = Organisation.objects.get(name=org_name)
-        UserProfile.objects.get_or_create(user=user, organisation=org, role=role_key)
+        UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE}, user=user, organisation=org, role=role_key
+        )
 
     client.force_login(user)
     profile = UserProfile.objects.get(user=user, role=role_key)
