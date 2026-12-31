@@ -257,7 +257,10 @@ class SignedInLayoutTest(BaseViewTest):
         client, profile = self._login_with_role("organisation_lead", self.test_organisation)
         other_organisation = self.org_map["Medium organisation"]["organisation"]
         other_profile = UserProfile.objects.create(
-            user=profile.user, organisation=other_organisation, role="organisation_lead"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=profile.user,
+            organisation=other_organisation,
+            role="organisation_lead",
         )
         session = client.session
         session["current_profile_id"] = other_profile.id

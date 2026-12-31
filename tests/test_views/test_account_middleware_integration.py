@@ -36,10 +36,20 @@ class TestAccountMiddlewareIntegration(BaseViewTest):
         # Second profile in a different organisation, guaranteed to have a higher id.
         self.other_organisation = self.org_map["Medium organisation"]["organisation"]
         self.second_profile = UserProfile.objects.create(
-            user=self.user, organisation=self.other_organisation, role="organisation_user"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.user,
+            organisation=self.other_organisation,
+            role="organisation_user",
         )
 
         self.client.force_login(self.user)
+
+    def test_active_profile_without_assessment_permission_cannot_list_drafts(self):
+        self.first_profile.role = None
+        self.first_profile.save(update_fields=["role"])
+        self.assertTrue(self.first_profile.has_access)
+        response = self.client.get(reverse("view-draft-assessments"))
+        self.assertEqual(response.status_code, 403)
 
     def test_first_landing_picks_first_profile_and_sets_cookie(self):
         """No session profile and no cookie -> first profile chosen and cookie written."""

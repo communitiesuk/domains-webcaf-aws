@@ -63,6 +63,10 @@ class ReferenceGeneratorMixin:
 
 
 class Organisation(models.Model):
+    @property
+    def active_members(self):
+        return self.members.filter(access_status=UserProfile.AccessStatus.ACTIVE)
+
     GSS_CODE_REQUIRED_ORGANISATION_TYPES = frozenset({"council"})
     GSS_CODE_VALIDATOR = RegexValidator(
         regex=r"\A[A-Z][0-9]{8}\Z",
@@ -453,6 +457,19 @@ class EntraAdminIdentity(models.Model):
 class UserProfile(models.Model):
     _history_user: User | None  # Supplied to django-simple-history for audited removal.
 
+    class AccessStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        ACTIVE = "active", "Active"
+
+    # Authorised provisioning explicitly opts in. Registration never activates access.
+    access_status = models.CharField(max_length=10, choices=AccessStatus, default=AccessStatus.PENDING, editable=False)
+    full_name = models.CharField(max_length=301, blank=True, editable=False)
+    job_title = models.CharField(max_length=255, blank=True, editable=False)
+
+    @property
+    def has_access(self):
+        return self.access_status == self.AccessStatus.ACTIVE
+
     ROLE_ACTIONS = {
         "organisation_lead": [
             "start a new self-assessment",
@@ -498,7 +515,7 @@ class UserProfile(models.Model):
     organisation = models.ForeignKey(Organisation, on_delete=models.CASCADE, related_name="members")
     role = models.CharField(max_length=255, null=True, blank=True, choices=ROLE_CHOICES)
 
-    history = HistoricalRecords()
+    history = HistoricalRecords(excluded_fields=["full_name", "job_title"])
 
     class Meta:
         constraints = [
@@ -565,6 +582,8 @@ class UserProfile(models.Model):
         """
         if self.pk:
             stored_identity = type(self).objects.filter(pk=self.pk).values_list("user_id", "organisation_id").first()
+            if stored_identity and stored_identity != (user_id, organisation_id) and self.registrations.exists():
+                raise ValidationError("A registration profile cannot be transferred.")
             if (
                 stored_identity is not None
                 and stored_identity != (user_id, organisation_id)
@@ -593,6 +612,64 @@ class UserProfile(models.Model):
         # Historical and unsaved profiles may still have no organisation.
         organisation_name = self.organisation.name if self.organisation_id else "No organisation"
         return f"{self.user.email} - {organisation_name} - ({self.get_role_display()})"
+
+
+def detach_registration_profile(collector, field, sub_objs, using):
+    """Avoid stranding a submitted registration with no claimant to review."""
+    waiting = sub_objs.filter(status=OrgRegistration.Status.WAITING)
+    if waiting.exists():
+        models.PROTECT(collector, field, waiting, using)
+    models.SET_NULL(collector, field, sub_objs, using)
+
+
+class RegistrationStatus(models.TextChoices):
+    IN_PROGRESS = "in_progress", "In Progress"
+    WAITING = "waiting", "Waiting for MHCLG"
+    APPROVED = "approved", "Approved"
+    NOT_APPROVED = "not_approved", "Not Approved"
+    COMPLETED = "completed", "Completed"
+
+
+LIVE_REGISTRATION_STATUSES = (RegistrationStatus.WAITING, RegistrationStatus.APPROVED, RegistrationStatus.COMPLETED)
+
+
+class OrgRegistration(models.Model):
+    Status = RegistrationStatus
+
+    # Keep the claimant identifiable after their council profile is removed.
+    claimant = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name="+", editable=False)
+
+    organisation = models.ForeignKey(Organisation, on_delete=models.PROTECT)
+    user_profile = models.ForeignKey(
+        UserProfile, null=True, on_delete=detach_registration_profile, related_name="registrations"
+    )
+    status = models.CharField(max_length=20, choices=Status, default=Status.IN_PROGRESS)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    submitted_at = models.DateTimeField(null=True)
+    decided_at = models.DateTimeField(null=True)
+    decided_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL, related_name="+")
+    decision_comment = models.TextField(blank=True)
+    completed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        permissions = [("decide_orgregistration", "Can record MHCLG registration decisions")]
+        constraints = [
+            models.UniqueConstraint(fields=["user_profile"], name="one_registration_per_profile"),
+            models.UniqueConstraint(
+                fields=["organisation"],
+                condition=models.Q(status__in=list(LIVE_REGISTRATION_STATUSES)),
+                name="one_live_council_registration",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=RegistrationStatus.values),
+                name="valid_registration_status",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(status=RegistrationStatus.WAITING) | models.Q(user_profile__isnull=False),
+                name="waiting_requires_claimant",
+            ),
+        ]
 
 
 class UserRole(models.Model):
@@ -2047,6 +2124,7 @@ class Tip(ReferenceGeneratorMixin, models.Model):
             try:
                 email_addresses = list(
                     UserProfile.objects.filter(
+                        access_status=UserProfile.AccessStatus.ACTIVE,
                         organisation_id=self.review.assessment.system.organisation_id,
                         role="organisation_lead",
                     ).values_list("user__email", flat=True)
@@ -2160,34 +2238,49 @@ class Tip(ReferenceGeneratorMixin, models.Model):
 class Feedback(models.Model):
     """Feedback sent through the public Give feedback form.
 
-    No history table: a row is written once, and a copy would double the
-    personal data that retention has to clean up.
+    Only notification metadata changes. A history table would copy personal
+    data each time an attempt is made.
     """
 
     MAX_LENGTH = 255
 
     class NotificationStatus(models.TextChoices):
-        """What happened when the feedback was first emailed to the support mailbox."""
+        """Latest outcome for the support mailbox, up to Notify acceptance."""
 
         NOT_ATTEMPTED = "not_attempted", "Not attempted"
         ACCEPTED = "accepted", "Accepted by GOV.UK Notify"
         FAILED = "failed", "Failed"
-        # Notify accepted the email but its reply could not be read, so the email may have gone.
         UNRESOLVED = "unresolved", "Outcome not known"
+
+    class ReviewReason(models.TextChoices):
+        CONFIGURATION = "configuration", "Missing configuration"
+        DISABLED = "disabled", "Retries disabled at submission"
+        CORRECTION = "correction", "Check Notify configuration or request"
+        AMBIGUOUS = "ambiguous", "Check for possible acceptance"
+        EXHAUSTED = "exhausted", "Attempt limit reached"
 
     text = models.CharField(max_length=MAX_LENGTH)
     # Optional contact address typed by the person; not tied to a user account.
     email = models.EmailField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-    # Set once the support mailbox email is accepted by Notify; null means not sent.
+    # Null for historical submissions. An optional contact address cannot establish this.
+    submitted_authenticated = models.BooleanField(null=True, blank=True, editable=False)
+    # Null means no recorded acceptance. The email may still have been sent.
     notified_at = models.DateTimeField(null=True, blank=True, editable=False)
-    # The outcome of the first attempt to email the support mailbox.
     notification_status = models.CharField(
         max_length=20, choices=NotificationStatus.choices, default=NotificationStatus.NOT_ATTEMPTED, editable=False
     )
     notification_attempted_at = models.DateTimeField(null=True, blank=True, editable=False)
     # The kind of failure, such as server_error. Never an error message: one can quote the feedback.
     notification_failure = models.CharField(max_length=100, blank=True, editable=False)
+    # Database defaults also allow inserts from the previous web image during a rolling deployment.
+    notification_attempt_count = models.PositiveSmallIntegerField(default=0, db_default=0, editable=False)
+    notification_next_retry_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+    notification_claim_token = models.UUIDField(null=True, blank=True, editable=False)
+    notification_claimed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    notification_review_reason = models.CharField(
+        max_length=20, choices=ReviewReason.choices, blank=True, default="", db_default="", editable=False
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]

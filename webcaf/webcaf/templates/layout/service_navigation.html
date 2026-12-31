@@ -7,7 +7,7 @@
                 <a href="{% url 'index' %}" class="govuk-service-navigation__link">{% service_name %}</a>
             </span>
             {% signed_in_to_frontend as frontend_user %}
-            {% if frontend_user %}
+            {% if frontend_user and not council_registration %}
                 <nav aria-label="Menu" class="govuk-service-navigation__wrapper">
                     <button type="button" class="govuk-service-navigation__toggle govuk-js-service-navigation-toggle"
                             aria-controls="navigation" hidden>Menu
@@ -39,11 +39,18 @@
                 </nav>
             {% endif %}
         </div>
-        {% signed_in_identity as identity %}
-        {% if identity.name %}
-            <p class="govuk-body-s webcaf-signed-in-as">
-                {{ identity.name }}{% if identity.organisation %} &middot; {{ identity.organisation }}{% endif %}
-            </p>
+        {% if council_registration and frontend_user %}
+            <form method="post" action="{% url 'logout' %}" data-sign-out class="govuk-body-s govuk-!-margin-bottom-2">
+                {% csrf_token %}
+                <button type="submit" class="govuk-button--text">Sign out</button>
+            </form>
+        {% else %}
+            {% signed_in_identity as identity %}
+            {% if identity.name %}
+                <p class="govuk-body-s webcaf-signed-in-as">
+                    {{ identity.name }}{% if identity.organisation %} &middot; {{ identity.organisation }}{% endif %}
+                </p>
+            {% endif %}
         {% endif %}
     </div>
 </section>

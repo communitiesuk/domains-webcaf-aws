@@ -25,7 +25,10 @@ class TestUserProfileView(BaseViewTest):
         # Create a user profile to edit
         self.target_user = User.objects.create_user(username="testuser@example.com", email="testuser@example.com")
         self.target_profile = UserProfile.objects.create(
-            user=self.target_user, organisation=self.test_organisation, role="organisation_user"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=self.target_user,
+            organisation=self.test_organisation,
+            role="organisation_user",
         )
 
         self.client.force_login(self.org_lead_user)
@@ -546,7 +549,10 @@ class TestUserProfileView(BaseViewTest):
         )
         original_organisation = self.org_map["Medium organisation"]["organisation"]
         original_profile = UserProfile.objects.create(
-            user=existing_user, organisation=original_organisation, role="organisation_lead"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=existing_user,
+            organisation=original_organisation,
+            role="organisation_lead",
         )
         user_count = User.objects.count()
 
@@ -632,6 +638,15 @@ class TestUserProfileView(BaseViewTest):
         self.assertEqual(response.status_code, 200)
         self.assertIn("This user no longer exists", response.context["error_message"]["paragraphs"][0])
         self.assertTrue(response.context["user_doesnt_exist"])
+
+    def test_direct_removal_post_cannot_delete_pending_profile(self):
+        self.target_profile.access_status = UserProfile.AccessStatus.PENDING
+        self.target_profile.save(update_fields=["access_status"])
+        url = reverse("remove-profile", kwargs={"user_profile_id": self.target_profile.pk})
+        response = self.client.post(url, {"action": "confirm"})
+        self.assertEqual(response.status_code, 403)
+        self.target_profile.refresh_from_db()
+        self.assertEqual(self.target_profile.access_status, UserProfile.AccessStatus.PENDING)
 
     def test_membership_removal_revokes_roles_as_the_requesting_lead(self):
         self.test_organisation.organisation_type = "mhclg"

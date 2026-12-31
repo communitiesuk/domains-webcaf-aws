@@ -45,7 +45,10 @@ class Command(BaseCommand):
                 user = User.objects.get(username=dex_username)
                 if not UserProfile.objects.filter(user=user).exists():
                     UserProfile.objects.create(
-                        user=user, organisation=organisation, role=UserProfile.ROLE_CHOICES[i][0]
+                        access_status=UserProfile.AccessStatus.ACTIVE,
+                        user=user,
+                        organisation=organisation,
+                        role=UserProfile.ROLE_CHOICES[i][0],
                     )
                     self.stdout.write(self.style.SUCCESS(f"UserProfile for '{dex_username}' created"))
                 else:

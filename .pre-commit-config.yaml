@@ -64,7 +64,8 @@ repos:
           - govuk-frontend-django
           - django-storages
           - django-cors-headers
-          - notifications-python-client
+          # Match the Notify SDK used by the application (uv.lock).
+          - notifications-python-client==13.0.0
           - markdown
           - types-Markdown
           - django-csp

@@ -26,6 +26,7 @@ class NotifyFailureCategory(StrEnum):
     AUTHENTICATION = "authentication"
     BAD_REQUEST = "bad_request"
     CLIENT_INITIALISATION = "client_initialisation"
+    CONNECTION_FAILED = "connection_failed"
     DAILY_LIMIT = "daily_limit"
     INVALID_RESPONSE = "invalid_response"
     RATE_LIMIT = "rate_limit"
@@ -120,6 +121,8 @@ def _classify_failure(error: Exception) -> NotifyFailure:
     if not isinstance(error, APIError):
         return NotifyFailure(NotifyFailureCategory.UNEXPECTED)
     if error.response is None:
+        if _is_safe_connection_failure(error):
+            return NotifyFailure(NotifyFailureCategory.CONNECTION_FAILED)
         return NotifyFailure(NotifyFailureCategory.TRANSPORT)
 
     status_code = error.status_code
@@ -229,7 +232,7 @@ def send_notify_email(
     except Exception:
         _raise_notify_error([NotifyFailure(NotifyFailureCategory.CLIENT_INITIALISATION)])
 
-    responses = []
+    responses: list[dict[str, Any]] = []
     failures = []
     retries_remaining = max_retries
     for email_address in _unique_email_addresses(email_addresses):
@@ -240,8 +243,7 @@ def send_notify_email(
                     template_id=template_id,
                     personalisation=personalisation_data,
                 )
-                notification_id = response.get("id") if isinstance(response, dict) else None
-                if not isinstance(notification_id, str) or not notification_id:
+                if not isinstance(response, dict) or not isinstance(response.get("id"), str) or not response["id"]:
                     failures.append(NotifyFailure(NotifyFailureCategory.INVALID_RESPONSE, accepted=True))
                     break
                 responses.append(response)

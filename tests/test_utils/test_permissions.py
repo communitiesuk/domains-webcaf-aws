@@ -43,7 +43,12 @@ class TestCurrentUserCanCreateReview(BaseViewTest):
         assessor_user, _ = User.objects.get_or_create(
             username=self.email_from_username_and_org("assessor_perm_test", self.organisation_name)
         )
-        profile, _ = UserProfile.objects.get_or_create(user=assessor_user, organisation=self.org, role="assessor")
+        profile, _ = UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=assessor_user,
+            organisation=self.org,
+            role="assessor",
+        )
 
         self.assertTrue(PermissionUtil.current_user_can_create_review(profile))
 
@@ -55,7 +60,12 @@ class TestCurrentUserCanCreateReview(BaseViewTest):
         reviewer_user, _ = User.objects.get_or_create(
             username=self.email_from_username_and_org("reviewer_perm_test", self.organisation_name)
         )
-        profile, _ = UserProfile.objects.get_or_create(user=reviewer_user, organisation=self.org, role="reviewer")
+        profile, _ = UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=reviewer_user,
+            organisation=self.org,
+            role="reviewer",
+        )
 
         self.assertTrue(PermissionUtil.current_user_can_create_review(profile))
 

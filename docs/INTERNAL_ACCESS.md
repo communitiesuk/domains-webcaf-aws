@@ -26,10 +26,48 @@ profile associations are preserved. Inactive users cannot establish a session.
 
 New accounts follow the existing exact email-domain allowlist. An empty allowlist
 denies new automatic accounts. New users have an unusable password and receive no
-profile, organisation or role automatically. A user without a profile receives the
-existing 403 no-profile page. Existing users are not subjected to the new-account
+profile, organisation or role automatically. By default, a user without an active profile receives
+the existing 403 no-profile page. Existing users are not subjected to the new-account
 domain check. Email is the linking identifier; durable provider-subject linking is
 not implemented.
+
+## First-time council registration (CS-962)
+
+For local Internal Access testing, set `COUNCIL_REGISTRATION_ENABLED=True` and
+restart the application. Keep this flag off in deployed environments until the
+registration status pages and onward screens are available.
+
+Opening My Account with an active profile clears any saved registration council
+and continues to the usual dashboard or review list. A pending profile grants
+no access, even when it has a role.
+
+For users without an active profile, My Account and both registration forms
+check the [claimant's registration history](REGISTRATION.md) before matching the
+email domain. A submission clears any previous council selection and redirects
+to the appropriate page under `/register-your-council/status/`: `pending/`,
+`approved/`, `not-approved/` or `completed/`. Rejections still count after
+profile removal. Multiple submissions go to the status overview. A claimant
+with only a draft can revisit the first-time forms.
+
+Matching uses the exact, normalised email domain. Only active links to councils
+count, including secondary domains. An unlisted domain still prevents automatic
+account creation.
+
+- No matches: go directly to the unlinked email step (CS-989).
+- One or more matches: show `/register-your-council/`. Continue takes multiple
+  matches to council selection (CS-985).
+- A single match leads to `/register-your-council/confirm/`. Yes retains the
+  council ID in the server-side session for CS-966. No clears the selection and
+  leads to CS-988. Neither answer changes membership, roles or permissions.
+
+The status pages and four onward URLs currently return the service unavailable page (HTTP 503)
+when enabled. Signing out or timing out ends the selection. The shared Beta banner
+uses the staging/production configuration; the Accessibility statement link follows
+`FOOTER_ACCESSIBILITY_STATEMENT_ENABLED`.
+
+Run `make behave FEATURE_TEST_ARGS="-i council_registration.feature"` to check
+the forms with a One Login simulator session in the isolated browser-test stack.
+`tests/test_internal_access_flow.py` covers the Internal Access callback and landing.
 
 ## Local setup
 

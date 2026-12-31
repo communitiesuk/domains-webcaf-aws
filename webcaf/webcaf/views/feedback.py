@@ -1,15 +1,12 @@
 import logging
 import time
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
-from django.conf import settings
 from django.db import Error as AnyDatabaseError
 from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse, reverse_lazy
-from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
@@ -19,9 +16,9 @@ from django.views.generic import FormView, TemplateView
 from webcaf.auth import is_administration_session
 from webcaf.middleware import FEEDBACK_RETURNING_SESSION_KEY
 from webcaf.service_availability import server_error
+from webcaf.webcaf.feedback_notifications import initial_notification_fields, send_claimed_notification
 from webcaf.webcaf.forms.feedback import FeedbackForm
 from webcaf.webcaf.models import Feedback
-from webcaf.webcaf.notification import NotifyError, send_notify_email
 
 # Nothing logged here may contain the feedback text or the email address.
 logger = logging.getLogger(__name__)
@@ -57,68 +54,18 @@ def referring_page(request: HttpRequest) -> str | None:
     return f"{parts.path}?{parts.query}" if parts.query else parts.path
 
 
-def save_notification_outcome(feedback: Feedback, status: str, failure: str) -> None:
-    now = timezone.now()
-    values = {"notification_status": status, "notification_attempted_at": now, "notification_failure": failure}
-    if status == Feedback.NotificationStatus.ACCEPTED:
-        values["notified_at"] = now
-    Feedback.objects.filter(pk=feedback.pk).update(**values)
-
-
-def record_notification_outcome(feedback: Feedback, status: str, failure: str = "") -> None:
-    """Record what happened to the email against the feedback. Never raises: the feedback is saved."""
-    try:
-        save_notification_outcome(feedback, status, failure[:100])
-    except AnyDatabaseError as error:
-        logger.error(
-            "Feedback %s: its notification outcome (%s) could not be recorded (%s)",
-            feedback.pk,
-            status,
-            type(error).__name__,
-        )
-
-
-def notify_support_mailbox(feedback: Feedback, request: HttpRequest) -> None:
-    """
-    Email saved feedback to the support mailbox and record the outcome against it.
-
-    A failure never reaches the person. Until an attempt is made the feedback keeps
-    the status it was saved with, "not attempted".
-    """
-    template_id = settings.NOTIFY_FEEDBACK_TEMPLATE_ID
-    mailbox = settings.FEEDBACK_NOTIFY_EMAIL
-    if not template_id or not mailbox or not settings.NOTIFY_API_KEY:
-        # No request can be made, so this is not a failed attempt.
-        logger.info("Feedback %s saved; no email sent because the template, mailbox or API key is not set", feedback.pk)
+def notify_support_mailbox(feedback: Feedback) -> None:
+    """The submission is committed. An email or outcome write failure must still lead to confirmation."""
+    if feedback.notification_claim_token is None:
+        logger.info("Feedback saved; no email sent because the template, mailbox or API key is not set")
         return
-
-    personalisation = {
-        "feedback": feedback.text,
-        "reply_email": feedback.email or "Not given",
-        "submitter": "Signed in" if request.user.is_authenticated else "Not signed in",
-        "submitted_at": feedback.created_at.astimezone(ZoneInfo("Europe/London")).strftime("%d %B %Y at %H:%M"),
-    }
     try:
-        # No retries: a retry waits inside the person's request (open point 3).
-        send_notify_email([mailbox], personalisation, template_id, max_retries=0)
-    except Exception as error:
-        # Only the kind of failure is kept: an error message can quote the feedback.
-        reason = ", ".join(error.categories) if isinstance(error, NotifyError) else type(error).__name__
-        if isinstance(error, NotifyError) and error.accepted_without_response_count and not error.failed_count:
-            # Notify took the email, so it may have gone. Kept apart from a failure,
-            # because sending it again could send it twice.
-            logger.error(
-                "Feedback %s saved; Notify accepted its email but its reply could not be read (%s)",
-                feedback.pk,
-                reason,
-            )
-            record_notification_outcome(feedback, Feedback.NotificationStatus.UNRESOLVED, reason)
-            return
-        logger.error("Feedback %s saved but its email to the support mailbox failed (%s)", feedback.pk, reason)
-        record_notification_outcome(feedback, Feedback.NotificationStatus.FAILED, reason)
+        outcome = send_claimed_notification(feedback)
+    except Exception:
+        logger.error("Feedback saved; notification outcome could not be recorded")
         return
-
-    record_notification_outcome(feedback, Feedback.NotificationStatus.ACCEPTED)
+    if outcome.failure:
+        logger.error("Feedback saved but its email outcome was %s (%s)", outcome.status, outcome.failure)
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -159,6 +106,10 @@ class FeedbackView(FormView):
                 feedback = Feedback.objects.create(
                     text=form.cleaned_data["feedback"],
                     email=form.cleaned_data["email"],
+                    submitted_authenticated=(
+                        self.request.user.is_authenticated and not is_administration_session(self.request)
+                    ),
+                    **initial_notification_fields(),
                 )
         except AnyDatabaseError as error:
             # Handled here, not raised: an unhandled error would carry the form to Sentry.
@@ -169,7 +120,7 @@ class FeedbackView(FormView):
 
         # Saved first, so receipt does not depend on Notify.
         self.request.session[SENT_SESSION_KEY] = True
-        notify_support_mailbox(feedback, self.request)
+        notify_support_mailbox(feedback)
         return super().form_valid(form)
 
 

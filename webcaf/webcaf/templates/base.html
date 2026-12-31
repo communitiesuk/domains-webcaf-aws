@@ -29,7 +29,7 @@
         </script>
         <!-- End Google Tag Manager -->
     {% endif %}
-    <title>{% block title %} - {% service_name %} - GOV.UK{% endblock %}</title>
+    <title>{% block title %} {{ title_separator|default:"-" }} {% service_name %} {{ title_separator|default:"-" }} GOV.UK{% endblock %}</title>
     {% if SESSION_TIMEOUT and not pdf_printing %}
         <noscript><meta http-equiv="Refresh" content="{{ SESSION_TIMEOUT.reload_seconds }}; url={{ SESSION_TIMEOUT.reload_url }}"/></noscript>
     {% endif %}

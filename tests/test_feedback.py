@@ -22,7 +22,7 @@ from webcaf.webcaf.notification import NotifyError, NotifyFailure, NotifyFailure
 
 FORM_URL = "/public/feedback/"
 SENT_URL = "/public/feedback/sent/"
-SEND = "webcaf.webcaf.views.feedback.send_notify_email"
+SEND = "webcaf.webcaf.feedback_notifications.send_notify_email"
 LOGGER = "webcaf.webcaf.views.feedback"
 BACK_URL = "/public/feedback/back/"
 SYSTEMS_PAGE = "webcaf.webcaf.views.system.ViewSystemsView.get_context_data"
@@ -39,7 +39,9 @@ notify_on = override_settings(
 LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 
-@override_settings(DEBUG=False, CACHES=LOCAL_CACHE)
+@override_settings(
+    DEBUG=False, CACHES=LOCAL_CACHE, NOTIFY_FEEDBACK_TEMPLATE_ID="", FEEDBACK_NOTIFY_RETRIES_ENABLED=False
+)
 class FeedbackTestCase(TestCase):
     def setUp(self):
         # Sessions are held in the cache; start each test from an empty one.
@@ -291,6 +293,9 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertEqual(feedback.notification_failure, "")
         self.assertIsNotNone(feedback.notification_attempted_at)
         self.assertEqual(feedback.notified_at, feedback.notification_attempted_at)
+        self.assertEqual(feedback.notification_attempt_count, 1)
+        self.assertIsNone(feedback.notification_claim_token)
+        self.assertIs(feedback.submitted_authenticated, False)
 
     @notify_on
     def test_notify_email_says_when_the_person_was_signed_in_and_gave_no_email(self):
@@ -303,10 +308,11 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertEqual(personalisation["submitter"], "Signed in")
         self.assertEqual(personalisation["reply_email"], "Not given")
         self.assertNotIn(EMAIL, str(personalisation))
+        self.assertIs(Feedback.objects.get().submitted_authenticated, True)
 
     @notify_on
     def test_notify_failure_keeps_the_feedback_and_still_confirms(self):
-        failure = NotifyError([NotifyFailure(NotifyFailureCategory.SERVER_ERROR, status_code=500)])
+        failure = NotifyError([NotifyFailure(NotifyFailureCategory.RATE_LIMIT, status_code=429)])
 
         with patch(SEND, side_effect=failure), self.assertLogs(LOGGER, level="ERROR") as logs:
             response = self.post(email=EMAIL)
@@ -317,11 +323,13 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertIsNone(feedback.notified_at)
         self.assertEqual(
             logs.output,
-            [f"ERROR:{LOGGER}:Feedback {feedback.pk} saved but its email to the support mailbox failed (server_error)"],
+            [f"ERROR:{LOGGER}:Feedback saved but its email outcome was failed (rate_limit)"],
         )
         # The failure is recorded against the feedback, not only logged.
         self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.FAILED)
-        self.assertEqual(feedback.notification_failure, "server_error")
+        self.assertEqual(feedback.notification_failure, "rate_limit")
+        self.assertEqual(feedback.notification_review_reason, Feedback.ReviewReason.DISABLED)
+        self.assertIsNone(feedback.notification_next_retry_at)
         self.assertIsNotNone(feedback.notification_attempted_at)
 
     @notify_on
@@ -331,13 +339,14 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
 
         self.assertRedirects(response, SENT_URL)
         self.assertEqual(Feedback.objects.count(), 1)
-        self.assertIn("(RuntimeError)", logs.output[0])
+        self.assertIn("(unexpected)", logs.output[0])
         self.assertNotIn(TEXT, logs.output[0])
         self.assertNotIn(EMAIL, logs.output[0])
         # Only the kind of error is recorded, never its message, which can quote the feedback.
         feedback = Feedback.objects.get()
-        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.FAILED)
-        self.assertEqual(feedback.notification_failure, "RuntimeError")
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.UNRESOLVED)
+        self.assertEqual(feedback.notification_failure, "unexpected")
+        self.assertEqual(feedback.notification_review_reason, Feedback.ReviewReason.AMBIGUOUS)
 
     @notify_on
     def test_notify_outcome_is_not_known_when_notify_accepted_the_email_but_its_reply_could_not_be_read(self):
@@ -353,20 +362,25 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertEqual(feedback.notification_failure, "invalid_response")
         self.assertIsNotNone(feedback.notification_attempted_at)
         self.assertIsNone(feedback.notified_at)
-        self.assertIn("its reply could not be read", logs.output[0])
+        self.assertIn("unresolved (invalid_response)", logs.output[0])
 
     @notify_on
     def test_notify_outcome_that_cannot_be_recorded_is_logged_and_still_confirms(self):
         with (
             patch(SEND, return_value=[{"id": "notification-id"}]),
-            patch("webcaf.webcaf.views.feedback.save_notification_outcome", side_effect=DatabaseError("update failed")),
+            patch("webcaf.webcaf.feedback_notifications.save_notification_outcome", side_effect=DatabaseError(TEXT)),
             self.assertLogs(LOGGER, level="ERROR") as logs,
         ):
             response = self.post()
 
         self.assertRedirects(response, SENT_URL)
         self.assertEqual(len(logs.output), 1)
-        self.assertIn("notification outcome (accepted) could not be recorded (DatabaseError)", logs.output[0])
+        self.assertIn("notification outcome could not be recorded", logs.output[0])
+        self.assertNotIn(TEXT, logs.output[0])
+        feedback = Feedback.objects.get()
+        self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.UNRESOLVED)
+        self.assertIsNotNone(feedback.notification_claim_token)
+        self.assertIsNone(feedback.notification_next_retry_at)
 
     @override_settings(NOTIFY_FEEDBACK_TEMPLATE_ID="")
     def test_notify_is_not_called_while_the_template_is_not_set(self):
@@ -379,6 +393,8 @@ class FeedbackSaveAndNotifyTest(FeedbackTestCase):
         self.assertIsNone(feedback.notified_at)
         # No attempt was made, which is not the same as a failed one.
         self.assertEqual(feedback.notification_status, Feedback.NotificationStatus.NOT_ATTEMPTED)
+        self.assertEqual(feedback.notification_attempt_count, 0)
+        self.assertEqual(feedback.notification_review_reason, Feedback.ReviewReason.CONFIGURATION)
         self.assertIsNone(feedback.notification_attempted_at)
         self.assertEqual(feedback.notification_failure, "")
 
