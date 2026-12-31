@@ -28,7 +28,7 @@ class SessionUtil:
         from webcaf.webcaf.models import UserProfile
 
         if hasattr(request, "current_profile"):
-            return request.current_profile
+            return request.current_profile if request.current_profile and request.current_profile.has_access else None
 
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
@@ -42,7 +42,9 @@ class SessionUtil:
             return SessionUtil.resolve_current_user_profile(request)
 
         try:
-            profile = UserProfile.objects.select_related("organisation").get(id=user_profile_id, user=user)
+            profile = UserProfile.objects.select_related("organisation").get(
+                id=user_profile_id, user=user, access_status=UserProfile.AccessStatus.ACTIVE
+            )
         except (TypeError, ValueError, UserProfile.DoesNotExist):
             SessionUtil.logger.warning("Unable to retrieve user profile with id %s", user_profile_id)
             request.session.pop("current_profile_id", None)
@@ -57,14 +59,18 @@ class SessionUtil:
         from webcaf.webcaf.models import UserProfile
 
         if hasattr(request, "current_profile"):
-            return request.current_profile
+            return request.current_profile if request.current_profile and request.current_profile.has_access else None
 
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             request.current_profile = None
             return None
 
-        profiles = list(UserProfile.objects.filter(user=user).select_related("organisation").order_by("id"))
+        profiles = list(
+            UserProfile.objects.filter(user=user, access_status=UserProfile.AccessStatus.ACTIVE)
+            .select_related("organisation")
+            .order_by("id")
+        )
         profiles_by_id = {str(profile.id): profile for profile in profiles}
         selected_profile = profiles_by_id.get(str(request.session.get("current_profile_id", "")))
 

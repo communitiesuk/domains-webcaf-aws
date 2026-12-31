@@ -48,6 +48,7 @@ class LGPermissionUtil:
         assignments = UserProfileRole.objects.filter(
             user_profile_id=profile.pk,
             user_profile__user_id=user.pk,
+            user_profile__access_status=UserProfile.AccessStatus.ACTIVE,
             user_profile__user__is_active=True,
             user_profile__organisation_id=organisation.pk,
             organisation_id=organisation.pk,

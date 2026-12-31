@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("webcaf", "0048_feedback"),
+        ("webcaf", "0051_registration_claimant_and_access"),
     ]
 
     operations = [

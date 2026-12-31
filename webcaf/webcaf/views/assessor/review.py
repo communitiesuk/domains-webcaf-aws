@@ -178,6 +178,7 @@ class FinaliseReview(BaseReviewMixin, UpdateView):
             try:
                 email_addresses = list(
                     UserProfile.objects.filter(
+                        access_status=UserProfile.AccessStatus.ACTIVE,
                         organisation_id=review.assessment.system.organisation_id,
                         role="organisation_lead",
                     ).values_list("user__email", flat=True)

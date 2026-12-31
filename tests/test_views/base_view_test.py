@@ -62,7 +62,12 @@ class BaseViewTest(TestCase):
                 user, created = User.objects.get_or_create(username=user_name_with_email, email=user_name_with_email)
                 cls.org_map[org_name]["users"][user_name] = user
                 if created:
-                    UserProfile.objects.get_or_create(user=user, role=user_name, organisation=org)
+                    UserProfile.objects.get_or_create(
+                        defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+                        user=user,
+                        role=user_name,
+                        organisation=org,
+                    )
 
         # Initial configuration for testing
         cls.user_role = "organisation_user"
@@ -85,7 +90,12 @@ class BaseViewTest(TestCase):
             user, _ = User.objects.get_or_create(
                 username=self.email_from_username_and_org(role_key, organisation.name)  # type: ignore
             )
-            UserProfile.objects.get_or_create(user=user, organisation=organisation, role=role_key)
+            UserProfile.objects.get_or_create(
+                defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+                user=user,
+                organisation=organisation,
+                role=role_key,
+            )
 
         client.force_login(user)
         profile = UserProfile.objects.get(user=user, role=role_key)
@@ -97,5 +107,10 @@ class BaseViewTest(TestCase):
     def _create_user_with_role(self, role_key: str, organisation: Organisation, username: str) -> User:
         email = self.email_from_username_and_org(username, organisation.name)
         user, _ = User.objects.get_or_create(username=email, is_staff=False, email=email)
-        UserProfile.objects.get_or_create(user=user, organisation=organisation, role=role_key)
+        UserProfile.objects.get_or_create(
+            defaults={"access_status": UserProfile.AccessStatus.ACTIVE},
+            user=user,
+            organisation=organisation,
+            role=role_key,
+        )
         return user

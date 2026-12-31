@@ -273,6 +273,14 @@ class UserProfileAdmin(SimpleHistoryAdmin):
     autocomplete_fields = ["organisation", "user"]
     list_select_related = ["user", "organisation"]
 
+    def get_readonly_fields(self, request, obj=None):
+        return ("access_status",) if obj else ()
+
+    def save_model(self, request, obj, form, change):
+        if not change and obj._state.adding:
+            obj.access_status = UserProfile.AccessStatus.ACTIVE
+        super().save_model(request, obj, form, change)
+
     def get_deleted_objects(self, objs, request):
         deleted, counts, permissions, protected = super().get_deleted_objects(objs, request)
         if UserProfileRole.objects.filter(user_profile__in=objs).exists():

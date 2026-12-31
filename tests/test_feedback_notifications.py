@@ -540,7 +540,9 @@ class FeedbackRetryTransactionTest(TransactionTestCase):
         executor = MigrationExecutor(connection)
         latest = executor.loader.graph.leaf_nodes()
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
-        previous = executor.migrate([("webcaf", "0048_feedback")]).apps.get_model("webcaf", "Feedback")
+        previous = executor.migrate([("webcaf", "0051_registration_claimant_and_access")]).apps.get_model(
+            "webcaf", "Feedback"
+        )
         accepted_at = timezone.now()
         accepted = previous.objects.create(text=TEXT, notification_status="accepted", notified_at=accepted_at)
         previous.objects.create(text=TEXT, notification_status="failed", notification_failure="rate_limit")

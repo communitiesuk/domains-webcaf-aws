@@ -103,7 +103,12 @@ class AdminSessionBoundaryTest(BaseViewTest):
         return client
 
     def give_lead_profile(self, user: User) -> UserProfile:
-        return UserProfile.objects.create(user=user, organisation=self.test_organisation, role="organisation_lead")
+        return UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            organisation=self.test_organisation,
+            role="organisation_lead",
+        )
 
     def assert_sent_to_provider_sign_in(self, response):
         self.assertRedirects(response, resolve_url(settings.LOGIN_URL), fetch_redirect_response=False)

@@ -90,7 +90,12 @@ class AdminSessionAtTheCallbackTest(BaseViewTest):
 
     def staff_with_a_profile(self, username: str, email: str) -> User:
         user = User.objects.create_user(username=username, email=email, password=PASSWORD, is_staff=True)
-        UserProfile.objects.create(user=user, organisation=self.organisation, role="organisation_lead")
+        UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=user,
+            organisation=self.organisation,
+            role="organisation_lead",
+        )
         return user
 
     def admin_sign_in(self, user: User) -> Client:

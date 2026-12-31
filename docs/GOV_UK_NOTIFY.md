@@ -201,7 +201,7 @@ rule and 15-minute stale-claim threshold below are provisional. The command runs
 
 ### Run once
 
-Apply migration `0049_feedback_notification_retries` before deploying the new code. Use the web application's
+Apply migration `0052_feedback_notification_retries` before deploying the new code. Use the web application's
 database, Django settings, `NOTIFY_API_KEY`, `NOTIFY_FEEDBACK_TEMPLATE_ID` and `FEEDBACK_NOTIFY_EMAIL`.
 Set the mailbox explicitly to the approved address for that environment. Use separate non-production credentials
 and test recipients in Dev. Never pass credentials or feedback to the command.

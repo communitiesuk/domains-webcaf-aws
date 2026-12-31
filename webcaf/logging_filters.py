@@ -16,6 +16,14 @@ class ExcludeEmailQueriesFilter(logging.Filter):
         return "@" not in record.getMessage()
 
 
+class ExcludeRegistrationQueriesFilter(logging.Filter):
+    """Debug SQL can include profile details and internal decision comments."""
+
+    def filter(self, record):
+        message = record.getMessage().lower()
+        return not any(table in message for table in ("webcaf_userprofile", "webcaf_orgregistration"))
+
+
 class ExcludeFeedbackQueriesFilter(logging.Filter):
     """Do not log SQL for the feedback table: with DEBUG enabled it holds the feedback text."""
 

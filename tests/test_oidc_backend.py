@@ -92,7 +92,10 @@ class OIDCBackendIntegrationTest(TestCase):
     def test_internal_access_links_email_with_different_username_and_preserves_profile(self):
         existing = User.objects.create_user(username="legacy-user", email=CLAIMS["email"].upper())
         profile = UserProfile.objects.create(
-            user=existing, role="organisation_user", organisation=Organisation.objects.create(name="OIDC organisation")
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=existing,
+            role="organisation_user",
+            organisation=Organisation.objects.create(name="OIDC organisation"),
         )
         AllowedEmailDomain.objects.all().delete()
 
