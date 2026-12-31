@@ -26,6 +26,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from simple_history.admin import SimpleHistoryAdmin
 
+from webcaf.webcaf.feedback_notifications import needs_review, stale_claims
 from webcaf.webcaf.forms.organisation import ConcurrentOrganisationAdminForm, OrganisationAdminForm
 from webcaf.webcaf.models import (
     AllowedEmailDomain,
@@ -329,12 +330,40 @@ class UserRoleAdmin(admin.ModelAdmin):
         return False
 
 
+class FeedbackReviewFilter(admin.SimpleListFilter):
+    title = "Notification review"
+    parameter_name = "review"
+
+    def lookups(self, request, model_admin):
+        return [("required", "All requiring review"), ("stale", "Stale claims")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "required":
+            return queryset.filter(needs_review(stale_claims()))
+        if self.value() == "stale":
+            return queryset.filter(stale_claims())
+        return queryset
+
+
 @admin.register(Feedback)
 class FeedbackAdmin(admin.ModelAdmin):
     """Support staff can inspect submissions but no admin user can change them."""
 
-    list_display = ("id", "created_at", "notification_status", "notified_at")
-    list_filter = ("notification_status", ("notified_at", admin.EmptyFieldListFilter))
+    list_display = (
+        "id",
+        "created_at",
+        "notification_status",
+        "notified_at",
+        "notification_attempt_count",
+        "notification_next_retry_at",
+        "notification_review_reason",
+    )
+    list_filter = (
+        "notification_status",
+        ("notified_at", admin.EmptyFieldListFilter),
+        "notification_review_reason",
+        FeedbackReviewFilter,
+    )
     ordering = ("-created_at", "-id")
     fields = (
         "text",
@@ -344,6 +373,10 @@ class FeedbackAdmin(admin.ModelAdmin):
         "notification_attempted_at",
         "notified_at",
         "notification_failure",
+        "notification_attempt_count",
+        "notification_next_retry_at",
+        "notification_claimed_at",
+        "notification_review_reason",
     )
     readonly_fields = fields
     actions = None

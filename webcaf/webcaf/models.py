@@ -2225,34 +2225,49 @@ class Tip(ReferenceGeneratorMixin, models.Model):
 class Feedback(models.Model):
     """Feedback sent through the public Give feedback form.
 
-    No history table: a row is written once, and a copy would double the
-    personal data that retention has to clean up.
+    Only notification metadata changes. A history table would copy personal
+    data each time an attempt is made.
     """
 
     MAX_LENGTH = 255
 
     class NotificationStatus(models.TextChoices):
-        """What happened when the feedback was first emailed to the support mailbox."""
+        """Latest outcome for the support mailbox, up to Notify acceptance."""
 
         NOT_ATTEMPTED = "not_attempted", "Not attempted"
         ACCEPTED = "accepted", "Accepted by GOV.UK Notify"
         FAILED = "failed", "Failed"
-        # Notify accepted the email but its reply could not be read, so the email may have gone.
         UNRESOLVED = "unresolved", "Outcome not known"
+
+    class ReviewReason(models.TextChoices):
+        CONFIGURATION = "configuration", "Missing configuration"
+        DISABLED = "disabled", "Retries disabled at submission"
+        CORRECTION = "correction", "Check Notify configuration or request"
+        AMBIGUOUS = "ambiguous", "Check for possible acceptance"
+        EXHAUSTED = "exhausted", "Attempt limit reached"
 
     text = models.CharField(max_length=MAX_LENGTH)
     # Optional contact address typed by the person; not tied to a user account.
     email = models.EmailField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-    # Set once the support mailbox email is accepted by Notify; null means not sent.
+    # Null for historical submissions. An optional contact address cannot establish this.
+    submitted_authenticated = models.BooleanField(null=True, blank=True, editable=False)
+    # Null means no recorded acceptance. The email may still have been sent.
     notified_at = models.DateTimeField(null=True, blank=True, editable=False)
-    # The outcome of the first attempt to email the support mailbox.
     notification_status = models.CharField(
         max_length=20, choices=NotificationStatus.choices, default=NotificationStatus.NOT_ATTEMPTED, editable=False
     )
     notification_attempted_at = models.DateTimeField(null=True, blank=True, editable=False)
     # The kind of failure, such as server_error. Never an error message: one can quote the feedback.
     notification_failure = models.CharField(max_length=100, blank=True, editable=False)
+    # Database defaults also allow inserts from the previous web image during a rolling deployment.
+    notification_attempt_count = models.PositiveSmallIntegerField(default=0, db_default=0, editable=False)
+    notification_next_retry_at = models.DateTimeField(null=True, blank=True, editable=False, db_index=True)
+    notification_claim_token = models.UUIDField(null=True, blank=True, editable=False)
+    notification_claimed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    notification_review_reason = models.CharField(
+        max_length=20, choices=ReviewReason.choices, blank=True, default="", db_default="", editable=False
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]
