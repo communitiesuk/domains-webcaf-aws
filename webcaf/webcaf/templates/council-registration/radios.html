@@ -1,0 +1,14 @@
+{% if field.errors %}
+    <p class="govuk-error-message" id="{{ error_id }}">
+        <span class="govuk-visually-hidden">Error:</span> {{ field.errors.0 }}
+    </p>
+{% endif %}
+<div class="govuk-radios" data-module="govuk-radios">
+    {% for radio in field %}
+        <div class="govuk-radios__item">
+            <input class="govuk-radios__input" type="radio" name="{{ field.html_name }}"
+                   id="{{ radio.id_for_label }}" value="{{ radio.data.value }}" required{% if radio.data.selected %} checked{% endif %}>
+            <label class="govuk-label govuk-radios__label" for="{{ radio.id_for_label }}">{{ radio.choice_label }}</label>
+        </div>
+    {% endfor %}
+</div>
