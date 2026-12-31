@@ -1,9 +1,11 @@
 from django.conf import settings
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import Http404
-from django.shortcuts import redirect, render
+from django.shortcuts import redirect
+from django.template.loader import render_to_string
 from django.views.generic import FormView, TemplateView
 
+from webcaf.service_availability import OutageResponse
 from webcaf.webcaf.forms.council_registration import ConfirmCouncilForm
 from webcaf.webcaf.utils.council_registration import CONFIRMED_COUNCIL, registration_entry
 
@@ -65,9 +67,10 @@ def registration_step_unavailable(request):
     """Reserved destinations for returning claimants and the onward registration steps."""
     if not settings.COUNCIL_REGISTRATION_ENABLED:
         raise Http404
-    return render(
-        request,
+    # Unlike a system outage, this page needs the signed-in request for the sign-out form.
+    content = render_to_string(
         "service-unavailable.html",
         {"outage_copy": settings.OUTAGE_COPY, "council_registration": True},
-        status=503,
+        request=request,
     )
+    return OutageResponse(content, status=503)

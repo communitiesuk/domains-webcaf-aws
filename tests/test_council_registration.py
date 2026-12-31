@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -139,6 +140,29 @@ class CouncilRegistrationTest(TestCase):
         self.assertRedirects(self.answer("no"), reverse("incorrect-council"), fetch_redirect_response=False)
         self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
         self.assert_no_access()
+
+    @override_settings(OIDC_OP_LOGOUT_ENDPOINT="")
+    def test_unavailable_step_preserves_registration_page_and_sign_out_through_middleware(self):
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(self.user, backend="webcaf.auth.OIDCBackend")
+        response = browser.get(reverse("other-councils"))
+
+        self.assertContains(response, "Sorry, the service is unavailable", status_code=503)
+        self.assertContains(response, "Sign out", status_code=503)
+        self.assertNotContains(response, self.user.email, status_code=503)
+        self.assertTemplateUsed(response, "service-unavailable.html")
+        self.assertTemplateNotUsed(response, "500.html")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+
+        form = re.search(
+            rf'<form method="post" action="{reverse("logout")}" data-sign-out[^>]*>(.*?)</form>',
+            response.content.decode(),
+            re.S,
+        )
+        self.assertIsNotNone(form)
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', form.group(1)).group(1)
+        self.assertRedirects(browser.post(reverse("logout"), {"csrfmiddlewaretoken": token}), reverse("signed-out"))
+        self.assertNotIn("_auth_user_id", browser.session)
 
     def test_missing_or_invalid_answer_redisplays_the_same_form_and_saves_nothing(self):
         message = escape("Select 'Yes, this is my council' if West & East Council is your council")
