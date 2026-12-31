@@ -8,6 +8,7 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection, connections
@@ -118,6 +119,22 @@ class FeedbackRetriesTest(TestCase):
         self.assertIsNone(feedback.notification_next_retry_at)
         self.assertIsNone(feedback.notification_claim_token)
         self.assertEqual(feedback.notification_failure, "")
+
+    @freeze_time("2026-12-01 13:00:00")
+    def test_admin_only_session_is_not_signed_in_to_webcaf_on_submission_or_retry(self):
+        staff = User.objects.create_user(username="staff", email="staff@example.gov.uk", is_staff=True)
+        self.client.force_login(staff, backend="django.contrib.auth.backends.ModelBackend")
+        failure = NotifyError([NotifyFailure(NotifyFailureCategory.RATE_LIMIT, status_code=429)])
+        with patch(SEND, side_effect=[failure, [{"id": "accepted"}]]) as send:
+            response = self.client.post("/public/feedback/", {"feedback": TEXT})
+            self.assertRedirects(response, "/public/feedback/sent/")
+            self.assertIs(Feedback.objects.get().submitted_authenticated, False)
+            with freeze_time("2026-12-02 02:00:00"):
+                self.assertEqual(run_command()["RetryAccepted"], 1)
+
+        self.assertEqual(send.call_count, 2)
+        for call in send.call_args_list:
+            self.assertEqual(call.args[1]["submitter"], "Not signed in")
 
     def test_transient_and_permanent_outcomes_use_the_real_client_error_mapping(self):
         cases = [

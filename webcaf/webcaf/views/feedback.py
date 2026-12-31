@@ -106,7 +106,9 @@ class FeedbackView(FormView):
                 feedback = Feedback.objects.create(
                     text=form.cleaned_data["feedback"],
                     email=form.cleaned_data["email"],
-                    submitted_authenticated=self.request.user.is_authenticated,
+                    submitted_authenticated=(
+                        self.request.user.is_authenticated and not is_administration_session(self.request)
+                    ),
                     **initial_notification_fields(),
                 )
         except AnyDatabaseError as error:
