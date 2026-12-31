@@ -154,6 +154,7 @@ urlpatterns = [
     path("my-account/", AccountView.as_view(), name="my-account"),
     path("register-your-council/", RegisterCouncilView.as_view(), name="register-your-council"),
     path("register-your-council/confirm/", ConfirmCouncilView.as_view(), name="confirm-council"),
+    path("register-your-council/status/", registration_step_unavailable, name="registration-status"),
     path("register-your-council/select/", registration_step_unavailable, name="select-councils"),
     path("register-your-council/incorrect/", registration_step_unavailable, name="incorrect-council"),
     path("register-your-council/email-not-linked/", registration_step_unavailable, name="email-not-linked-to-council"),

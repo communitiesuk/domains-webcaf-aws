@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import HttpRequest
 
 from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
+from webcaf.webcaf.utils.registration import has_submitted_registration
 from webcaf.webcaf.utils.session import SessionUtil
 
 CONFIRMED_COUNCIL = "registration_confirmed_council_id"
@@ -34,7 +35,10 @@ def registration_entry(request: HttpRequest) -> tuple[str, list[Organisation]]:
     if SessionUtil.resolve_current_user_profile(request):
         request.session.pop(CONFIRMED_COUNCIL, None)
         return "my-account", []
-    # CS-1002: return the claimant's status destination here once the shared lifecycle exists.
+    if has_submitted_registration(request.user):
+        request.session.pop(CONFIRMED_COUNCIL, None)
+        return "registration-status", []
+
     matches = matching_councils(request.user.email)
     # A previous Yes is valid only while the same council is the sole match.
     if len(matches) != 1 or matches[0].pk != request.session.get(CONFIRMED_COUNCIL):

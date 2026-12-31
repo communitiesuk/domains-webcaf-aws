@@ -49,7 +49,12 @@ class UserProfileRoleTest(TestCase):
         cls.granter = User.objects.create_user(username="granter")
         cls.organisation = Organisation.objects.create(name="Test organisation")
         cls.other_organisation = Organisation.objects.create(name="Other organisation")
-        cls.profile = UserProfile.objects.create(user=cls.user, organisation=cls.organisation, role="organisation_user")
+        cls.profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=cls.user,
+            organisation=cls.organisation,
+            role="organisation_user",
+        )
         cls.other_profile = UserProfile.objects.create(
             user=cls.granter, organisation=cls.other_organisation, role="organisation_user"
         )

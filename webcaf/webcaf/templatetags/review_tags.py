@@ -6,7 +6,7 @@ from django.forms import BaseFormSet
 from django.forms.boundfield import BoundField
 
 from webcaf.webcaf.caf.util import IndicatorStatusChecker
-from webcaf.webcaf.models import Organisation, Review
+from webcaf.webcaf.models import Organisation, Review, UserProfile
 from webcaf.webcaf.templatetags.form_extras import status_to_label
 from webcaf.webcaf.utils.review import RecommendationGroup, get_review_recommendations
 
@@ -61,7 +61,9 @@ def get_user_role(user: User, organisation: Organisation, role_to_check: str) ->
     :rtype: str
     """
     if user:
-        profile = user.profiles.filter(organisation=organisation, role__in=role_to_check.split(",")).first()
+        profile = user.profiles.filter(
+            access_status=UserProfile.AccessStatus.ACTIVE, organisation=organisation, role__in=role_to_check.split(",")
+        ).first()
         if profile and profile.organisation == organisation:
             return profile.get_role_display()
     return "-"

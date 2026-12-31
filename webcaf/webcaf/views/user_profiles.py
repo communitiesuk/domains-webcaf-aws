@@ -90,7 +90,10 @@ class UserProfileView(UserRoleCheckMixin, UpdateView):
                 raise PermissionDenied("You do not have an active user profile")
             # An unavailable edit target must never fall through to creation.
             return get_object_or_404(
-                UserProfile, id=self.kwargs["user_profile_id"], organisation_id=current_profile.organisation_id
+                UserProfile,
+                access_status=UserProfile.AccessStatus.ACTIVE,
+                id=self.kwargs["user_profile_id"],
+                organisation_id=current_profile.organisation_id,
             )
         # Return None for new user creation
         return None
@@ -179,7 +182,11 @@ class RemoveUserProfileView(UserRoleCheckMixin, DeleteView):
         if not user_profile:
             raise PermissionDenied("Shouldn't have reached this code")
         try:
-            return UserProfile.objects.get(id=self.kwargs["user_profile_id"], organisation=user_profile.organisation)
+            return UserProfile.objects.get(
+                access_status=UserProfile.AccessStatus.ACTIVE,
+                id=self.kwargs["user_profile_id"],
+                organisation=user_profile.organisation,
+            )
         except UserProfile.DoesNotExist:
             # Return None if the profile is not found.
             # we will display an error to the user

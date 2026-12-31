@@ -460,7 +460,9 @@ class TestDraftAssessmentOrganisationChecks(SetupAssessmentTestData):
         for role in ["organisation_lead", "organisation_user"]:
             with self.subTest(role=role):
                 user = self._create_user_with_role(role, self.test_organisation, f"both-{role}")
-                UserProfile.objects.create(user=user, organisation=medium, role=role)
+                UserProfile.objects.create(
+                    access_status=UserProfile.AccessStatus.ACTIVE, user=user, organisation=medium, role=role
+                )
                 active_profile = UserProfile.objects.get(user=user, organisation=medium)
                 client = Client()
                 client.force_login(user)
@@ -500,7 +502,9 @@ class TestDraftAssessmentOrganisationChecks(SetupAssessmentTestData):
         medium = self.org_map["Medium organisation"]["organisation"]
         medium_system = next(iter(self.org_map["Medium organisation"]["systems"].values()))
         user = self._create_user_with_role("organisation_lead", self.test_organisation, "switching-lead")
-        medium_profile = UserProfile.objects.create(user=user, organisation=medium, role="organisation_lead")
+        medium_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=user, organisation=medium, role="organisation_lead"
+        )
         this_draft = self._draft_for_this_organisation()
         medium_draft = Assessment.objects.create(
             system=medium_system,

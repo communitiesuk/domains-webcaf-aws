@@ -62,7 +62,7 @@ class ConfirmCouncilView(LoginRequiredMixin, RegistrationMixin, FormView):
 
 
 def registration_step_unavailable(request):
-    """Reserved destinations for CS-985, CS-988, CS-989 and CS-966 during development."""
+    """Reserved destinations for returning claimants and the onward registration steps."""
     if not settings.COUNCIL_REGISTRATION_ENABLED:
         raise Http404
     return render(

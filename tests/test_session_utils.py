@@ -20,7 +20,7 @@ class SessionUtilTests(SimpleTestCase):
             result = SessionUtil.get_current_user_profile(request)
 
         self.assertIs(result, fake_profile)
-        mock_get.assert_called_once_with(id=42, user=user)
+        mock_get.assert_called_once_with(id=42, user=user, access_status=UserProfile.AccessStatus.ACTIVE)
         self.assertIs(request.current_profile, fake_profile)
 
     def test_get_current_user_profile_rejects_foreign_or_stale_profile(self):

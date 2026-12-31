@@ -5,8 +5,17 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils.html import escape
 
-from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain, UserProfile, UserProfileRole
+from webcaf.webcaf.models import (
+    AllowedEmailDomain,
+    Organisation,
+    OrganisationEmailDomain,
+    OrgRegistration,
+    RegistrationStatus,
+    UserProfile,
+    UserProfileRole,
+)
 from webcaf.webcaf.utils.council_registration import CONFIRMED_COUNCIL, matching_councils
+from webcaf.webcaf.utils.registration import complete_registration, record_decision, save_details, submit_registration
 
 
 class CouncilMatchingTest(TestCase):
@@ -66,6 +75,7 @@ class CouncilRegistrationTest(TestCase):
         return self.client.post(self.confirm, {"suggestion": self.council.pk, "confirmation": value})
 
     def assert_no_access(self):
+        self.assertFalse(OrgRegistration.objects.filter(claimant=self.user).exists())
         self.assertFalse(UserProfile.objects.filter(user=self.user).exists())
         self.assertFalse(UserProfileRole.objects.filter(user_profile__user=self.user).exists())
         self.assertNotIn("current_profile_id", self.client.session)
@@ -171,10 +181,80 @@ class CouncilRegistrationTest(TestCase):
         self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
 
     def test_new_membership_prevents_confirmation_from_an_old_tab(self):
-        UserProfile.objects.create(user=self.user, organisation=self.council, role="organisation_user")
+        UserProfile.objects.create(
+            user=self.user,
+            organisation=self.council,
+            role="organisation_user",
+            access_status=UserProfile.AccessStatus.ACTIVE,
+        )
         for response in (self.client.get(self.start), self.answer("yes")):
             self.assertRedirects(response, reverse("my-account"))
         self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
+
+    def test_draft_can_revisit_confirmation_until_submitted(self):
+        draft = save_details(self.user, self.council.pk, full_name="Council claimant")
+        self.assertRedirects(self.client.get(reverse("my-account")), self.start)
+        self.assertRedirects(self.answer("yes"), reverse("other-councils"), fetch_redirect_response=False)
+        self.assertNotIn("current_profile_id", self.client.session)
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, RegistrationStatus.IN_PROGRESS)
+
+        submit_registration(self.user, draft.pk)
+        for response in (
+            self.answer("yes"),
+            self.client.get(reverse("my-account")),
+            self.client.get(self.start),
+            self.client.post(self.start),
+            self.client.get(self.confirm),
+        ):
+            self.assertRedirects(response, reverse("registration-status"), fetch_redirect_response=False)
+        self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
+        self.assertEqual(self.client.get(reverse("view-draft-assessments")).status_code, 403)
+
+    def test_approval_and_completion_do_not_grant_access_or_restart_registration(self):
+        reviewer = User.objects.create_superuser(username="reviewer", password=None)
+        draft = save_details(self.user, self.council.pk, full_name="Council claimant")
+        submit_registration(self.user, draft.pk)
+        record_decision(reviewer, draft.pk, outcome=RegistrationStatus.APPROVED)
+        self.assertRedirects(
+            self.client.get(reverse("my-account")), reverse("registration-status"), fetch_redirect_response=False
+        )
+        complete_registration(reviewer, draft.pk)
+        self.assertRedirects(
+            self.client.get(self.confirm), reverse("registration-status"), fetch_redirect_response=False
+        )
+        self.assertNotIn("current_profile_id", self.client.session)
+
+    def test_rejection_survives_profile_removal_and_domain_change(self):
+        reviewer = User.objects.create_superuser(username="reviewer", password=None)
+        draft = save_details(self.user, self.council.pk, full_name="Council claimant")
+        submit_registration(self.user, draft.pk)
+        record_decision(reviewer, draft.pk, outcome=RegistrationStatus.NOT_APPROVED)
+        draft.user_profile.delete()
+        self.link.delete()
+        self.assertRedirects(
+            self.client.get(reverse("my-account")), reverse("registration-status"), fetch_redirect_response=False
+        )
+        self.assertRedirects(self.answer("no"), reverse("registration-status"), fetch_redirect_response=False)
+
+    def test_another_claimants_submission_does_not_block_first_registration(self):
+        claimant = User.objects.create_user(username="another", email="another@example.gov.uk")
+        draft = save_details(claimant, self.council.pk, full_name="Another claimant")
+        submit_registration(claimant, draft.pk)
+        self.assertRedirects(self.client.get(reverse("my-account")), self.start)
+        self.assertRedirects(self.client.post(self.start), self.confirm)
+
+    def test_active_access_to_another_council_takes_priority_over_registration(self):
+        draft = save_details(self.user, self.council.pk, full_name="Council claimant")
+        submit_registration(self.user, draft.pk)
+        active = UserProfile.objects.create(
+            user=self.user,
+            organisation=self.other,
+            role="organisation_user",
+            access_status=UserProfile.AccessStatus.ACTIVE,
+        )
+        self.assertRedirects(self.client.get(self.start), reverse("my-account"))
+        self.assertEqual(self.client.session["current_profile_id"], active.pk)
 
     def test_admin_and_signed_out_sessions_cannot_open_the_form(self):
         admin = Client()
@@ -189,5 +269,6 @@ class CouncilRegistrationTest(TestCase):
     def test_disabled_journey_preserves_existing_landing_and_blocks_direct_access(self):
         self.assertEqual(self.client.get(reverse("my-account")).status_code, 403)
         self.assertEqual(self.client.get(self.start).status_code, 404)
+        self.assertEqual(self.client.get(reverse("registration-status")).status_code, 404)
         self.assertEqual(self.answer("yes").status_code, 404)
         self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)

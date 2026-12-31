@@ -63,6 +63,7 @@ class InternalAccessFlowTest(TestCase):
         created = user_model.objects.get(username="ALICE@example.gov.uk")
         self.assertEqual(created.email, "")
         UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
             user=created,
             organisation=Organisation.objects.create(name="Admin-created user council"),
             role="organisation_user",

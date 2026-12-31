@@ -1,7 +1,7 @@
 import logging
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.generic import TemplateView
 
@@ -23,7 +23,9 @@ class MyOrganisationView(LoginRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         data = super().get_context_data(**kwargs)
         # Ensure that the claimed profile belongs to the current user
-        profile = UserProfile.objects.get(user=self.request.user, id=self.kwargs.get("id"))
+        profile = get_object_or_404(
+            UserProfile, access_status=UserProfile.AccessStatus.ACTIVE, user=self.request.user, id=self.kwargs.get("id")
+        )
         data["breadcrumbs"] = [{"url": reverse("my-account"), "text": "Back", "class": "govuk-back-link"}]
         data["profile"] = profile
         return data
@@ -41,7 +43,7 @@ class ChangeActiveProfileView(LoginRequiredMixin, TemplateView):
         data = super().get_context_data(**kwargs)
         # Using select_related to optimize the query for related organisation
         profiles = (
-            UserProfile.objects.filter(user=self.request.user)
+            UserProfile.objects.filter(access_status=UserProfile.AccessStatus.ACTIVE, user=self.request.user)
             .select_related("organisation")
             .order_by("organisation__name")
         )
@@ -61,7 +63,9 @@ class ChangeActiveProfileView(LoginRequiredMixin, TemplateView):
         profile_id = request.POST.get("profile_id")
         if profile_id:
             self.logger.info(f"The user {self.request.user.id} switching to  profile_id: {profile_id}")
-            profile = UserProfile.objects.filter(user=self.request.user, id=profile_id).first()
+            profile = UserProfile.objects.filter(
+                access_status=UserProfile.AccessStatus.ACTIVE, user=self.request.user, id=profile_id
+            ).first()
             if profile:
                 self.request.session["current_profile_id"] = profile.id
                 self.request.current_profile = profile

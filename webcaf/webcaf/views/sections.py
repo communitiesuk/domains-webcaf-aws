@@ -194,7 +194,11 @@ class SectionConfirmationView(UserRoleCheckMixin, FormView):
         review_type_to_roles = {"independent": ["assessor"], "peer_review": ["reviewer"]}
         recipients_list: list[UserProfile] = []
         roles_list = review_type_to_roles.get(assessment.review_type, [])
-        recipients_list.extend(assessment.system.organisation.members.filter(role__in=roles_list))
+        recipients_list.extend(
+            assessment.system.organisation.members.filter(
+                access_status=UserProfile.AccessStatus.ACTIVE, role__in=roles_list
+            )
+        )
         return recipients_list
 
     def send_email(

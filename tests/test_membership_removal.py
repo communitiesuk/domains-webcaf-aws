@@ -24,10 +24,16 @@ class MembershipRemovalTest(TestCase):
             name="Other removal organisation", organisation_type="mhclg"
         )
         cls.acting_profile = UserProfile.objects.create(
-            user=cls.remover, organisation=cls.organisation, role="organisation_lead"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=cls.remover,
+            organisation=cls.organisation,
+            role="organisation_lead",
         )
         cls.profile = UserProfile.objects.create(
-            user=cls.member, organisation=cls.organisation, role="organisation_user"
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=cls.member,
+            organisation=cls.organisation,
+            role="organisation_user",
         )
 
     def grant(self, code, profile=None):
@@ -43,7 +49,9 @@ class MembershipRemovalTest(TestCase):
 
     def test_lead_removes_all_roles_with_attribution_without_admin_permissions(self):
         assignments = [self.grant(code) for code in ["caf_lead", "collaborator", "systems_mapper"]]
-        other_profile = UserProfile.objects.create(user=self.member, organisation=self.other_organisation)
+        other_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=self.member, organisation=self.other_organisation
+        )
         other_assignment = self.grant("mhclg_super_user", profile=other_profile)
         profile_id = self.profile.pk
         self.assertFalse(self.remover.has_perm("webcaf.delete_userprofilerole"))
@@ -161,7 +169,9 @@ class MembershipRemovalTest(TestCase):
         self.assertEqual(assignment.history.count(), 1)
 
     def test_cross_organisation_target_cannot_be_removed(self):
-        other_profile = UserProfile.objects.create(user=self.member, organisation=self.other_organisation)
+        other_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE, user=self.member, organisation=self.other_organisation
+        )
         assignment = self.grant("mhclg_super_user", profile=other_profile)
 
         with self.assertRaises(PermissionDenied):
@@ -208,8 +218,18 @@ class ConcurrentMembershipRemovalTest(TransactionTestCase):
         remover = User.objects.create_user(username="concurrent-membership-lead")
         member = User.objects.create_user(username="concurrent-membership-target")
         organisation = Organisation.objects.create(name="Concurrent membership removal", organisation_type="mhclg")
-        acting_profile = UserProfile.objects.create(user=remover, organisation=organisation, role="organisation_lead")
-        profile = UserProfile.objects.create(user=member, organisation=organisation, role="organisation_user")
+        acting_profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=remover,
+            organisation=organisation,
+            role="organisation_lead",
+        )
+        profile = UserProfile.objects.create(
+            access_status=UserProfile.AccessStatus.ACTIVE,
+            user=member,
+            organisation=organisation,
+            role="organisation_user",
+        )
         profile_id = profile.pk
         role, _ = UserRole.objects.get_or_create(
             code="mhclg_super_user", defaults={"role_name": "MHCLG Super User", "group": "mhclg"}

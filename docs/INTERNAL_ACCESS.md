@@ -26,7 +26,7 @@ profile associations are preserved. Inactive users cannot establish a session.
 
 New accounts follow the existing exact email-domain allowlist. An empty allowlist
 denies new automatic accounts. New users have an unusable password and receive no
-profile, organisation or role automatically. By default, a user without a profile receives
+profile, organisation or role automatically. By default, a user without an active profile receives
 the existing 403 no-profile page. Existing users are not subjected to the new-account
 domain check. Email is the linking identifier; durable provider-subject linking is
 not implemented.
@@ -35,11 +35,18 @@ not implemented.
 
 For local Internal Access testing, set `COUNCIL_REGISTRATION_ENABLED=True` and
 restart the application. Keep this flag off in deployed environments until the
-registration status checks (CS-1002) and onward screens have been integrated.
+registration status pages and onward screens are available.
 
-After successful sign-in, `/my-account/` checks the exact, normalised email domain
-for users without a profile. Only active links to councils count, including secondary
-domains. An unlisted domain still prevents automatic account creation.
+After successful sign-in, active profiles keep their existing account journey.
+For users without an active profile, `/my-account/` and both registration forms
+check the [claimant's registration history](REGISTRATION.md) before matching the
+email domain. A submitted, approved, rejected or completed registration takes
+the claimant to `/register-your-council/status/` and clears any previous council
+selection. An unsubmitted draft can revisit the first-time forms.
+
+Matching uses the exact, normalised email domain. Only active links to councils
+count, including secondary domains. An unlisted domain still prevents automatic
+account creation.
 
 - No matches: go directly to the unlinked email step (CS-989).
 - One or more matches: show `/register-your-council/`. Continue takes multiple
@@ -48,7 +55,7 @@ domains. An unlisted domain still prevents automatic account creation.
   council ID in the server-side session for CS-966. No clears the selection and
   leads to CS-988. Neither answer changes membership, roles or permissions.
 
-The four onward URLs currently return the service unavailable page (HTTP 503)
+The status URL and four onward URLs currently return the service unavailable page (HTTP 503)
 when enabled. Signing out or timing out ends the selection. The shared Beta banner
 uses the staging/production configuration; the Accessibility statement link follows
 `FOOTER_ACCESSIBILITY_STATEMENT_ENABLED`.
