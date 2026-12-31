@@ -37,12 +37,17 @@ For local Internal Access testing, set `COUNCIL_REGISTRATION_ENABLED=True` and
 restart the application. Keep this flag off in deployed environments until the
 registration status pages and onward screens are available.
 
-After successful sign-in, active profiles keep their existing account journey.
-For users without an active profile, `/my-account/` and both registration forms
+Opening My Account with an active profile clears any saved registration council
+and continues to the usual dashboard or review list. A pending profile grants
+no access, even when it has a role.
+
+For users without an active profile, My Account and both registration forms
 check the [claimant's registration history](REGISTRATION.md) before matching the
-email domain. A submitted, approved, rejected or completed registration takes
-the claimant to `/register-your-council/status/` and clears any previous council
-selection. An unsubmitted draft can revisit the first-time forms.
+email domain. A submission clears any previous council selection and redirects
+to the appropriate page under `/register-your-council/status/`: `pending/`,
+`approved/`, `not-approved/` or `completed/`. Rejections still count after
+profile removal. Multiple submissions go to the status overview. A claimant
+with only a draft can revisit the first-time forms.
 
 Matching uses the exact, normalised email domain. Only active links to councils
 count, including secondary domains. An unlisted domain still prevents automatic
@@ -55,7 +60,7 @@ account creation.
   council ID in the server-side session for CS-966. No clears the selection and
   leads to CS-988. Neither answer changes membership, roles or permissions.
 
-The status URL and four onward URLs currently return the service unavailable page (HTTP 503)
+The status pages and four onward URLs currently return the service unavailable page (HTTP 503)
 when enabled. Signing out or timing out ends the selection. The shared Beta banner
 uses the staging/production configuration; the Accessibility statement link follows
 `FOOTER_ACCESSIBILITY_STATEMENT_ENABLED`.

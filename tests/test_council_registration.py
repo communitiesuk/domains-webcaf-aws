@@ -191,6 +191,51 @@ class CouncilRegistrationTest(TestCase):
             self.assertRedirects(response, reverse("my-account"))
         self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
 
+    def test_pending_profile_with_a_role_cannot_access_assessments(self):
+        profile = UserProfile.objects.create(
+            user=self.user,
+            organisation=self.council,
+            role="organisation_lead",
+            access_status=UserProfile.AccessStatus.PENDING,
+        )
+        self.assertRedirects(self.client.get(reverse("my-account")), self.start)
+        self.assertRedirects(self.client.post(self.start), self.confirm)
+        self.assertRedirects(self.answer("yes"), reverse("other-councils"), fetch_redirect_response=False)
+        self.assertEqual(self.client.get(reverse("view-draft-assessments")).status_code, 403)
+        self.assertNotIn("current_profile_id", self.client.session)
+        profile.refresh_from_db()
+        self.assertFalse(profile.has_access)
+
+    def test_my_account_clears_confirmed_council_when_access_is_granted(self):
+        self.answer("yes")
+        self.assertEqual(self.client.session[CONFIRMED_COUNCIL], self.council.pk)
+        active = UserProfile.objects.create(
+            user=self.user,
+            organisation=self.council,
+            role="organisation_user",
+            access_status=UserProfile.AccessStatus.ACTIVE,
+        )
+        self.assertEqual(self.client.get(reverse("my-account")).status_code, 200)
+        self.assertEqual(self.client.session["current_profile_id"], active.pk)
+        self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
+
+    def assert_returning_claimant_redirects(self, destination):
+        for method, url in (
+            ("get", reverse("my-account")),
+            ("get", self.start),
+            ("post", self.start),
+            ("get", self.confirm),
+            ("post", self.confirm),
+        ):
+            with self.subTest(destination=destination, method=method, url=url):
+                if method == "post":
+                    response = self.client.post(url, {"suggestion": self.council.pk, "confirmation": "yes"})
+                else:
+                    response = self.client.get(url)
+                self.assertRedirects(response, reverse(destination), fetch_redirect_response=False)
+                self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
+                self.assertNotIn("current_profile_id", self.client.session)
+
     def test_draft_can_revisit_confirmation_until_submitted(self):
         draft = save_details(self.user, self.council.pk, full_name="Council claimant")
         self.assertRedirects(self.client.get(reverse("my-account")), self.start)
@@ -200,15 +245,7 @@ class CouncilRegistrationTest(TestCase):
         self.assertEqual(draft.status, RegistrationStatus.IN_PROGRESS)
 
         submit_registration(self.user, draft.pk)
-        for response in (
-            self.answer("yes"),
-            self.client.get(reverse("my-account")),
-            self.client.get(self.start),
-            self.client.post(self.start),
-            self.client.get(self.confirm),
-        ):
-            self.assertRedirects(response, reverse("registration-status"), fetch_redirect_response=False)
-        self.assertNotIn(CONFIRMED_COUNCIL, self.client.session)
+        self.assert_returning_claimant_redirects("registration-pending")
         self.assertEqual(self.client.get(reverse("view-draft-assessments")).status_code, 403)
 
     def test_approval_and_completion_do_not_grant_access_or_restart_registration(self):
@@ -216,26 +253,25 @@ class CouncilRegistrationTest(TestCase):
         draft = save_details(self.user, self.council.pk, full_name="Council claimant")
         submit_registration(self.user, draft.pk)
         record_decision(reviewer, draft.pk, outcome=RegistrationStatus.APPROVED)
-        self.assertRedirects(
-            self.client.get(reverse("my-account")), reverse("registration-status"), fetch_redirect_response=False
-        )
+        self.assert_returning_claimant_redirects("registration-approved")
         complete_registration(reviewer, draft.pk)
-        self.assertRedirects(
-            self.client.get(self.confirm), reverse("registration-status"), fetch_redirect_response=False
-        )
-        self.assertNotIn("current_profile_id", self.client.session)
+        self.assert_returning_claimant_redirects("registration-completed")
 
     def test_rejection_survives_profile_removal_and_domain_change(self):
         reviewer = User.objects.create_superuser(username="reviewer", password=None)
         draft = save_details(self.user, self.council.pk, full_name="Council claimant")
         submit_registration(self.user, draft.pk)
         record_decision(reviewer, draft.pk, outcome=RegistrationStatus.NOT_APPROVED)
+        self.assert_returning_claimant_redirects("registration-not-approved")
         draft.user_profile.delete()
         self.link.delete()
-        self.assertRedirects(
-            self.client.get(reverse("my-account")), reverse("registration-status"), fetch_redirect_response=False
-        )
-        self.assertRedirects(self.answer("no"), reverse("registration-status"), fetch_redirect_response=False)
+        self.assert_returning_claimant_redirects("registration-not-approved")
+
+    def test_multiple_submitted_councils_use_the_status_overview(self):
+        for council in (self.council, self.other):
+            draft = save_details(self.user, council.pk, full_name="Council claimant")
+            submit_registration(self.user, draft.pk)
+        self.assert_returning_claimant_redirects("registration-status")
 
     def test_another_claimants_submission_does_not_block_first_registration(self):
         claimant = User.objects.create_user(username="another", email="another@example.gov.uk")

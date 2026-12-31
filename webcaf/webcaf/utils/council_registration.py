@@ -3,11 +3,17 @@
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import HttpRequest
 
-from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain
-from webcaf.webcaf.utils.registration import has_submitted_registration
+from webcaf.webcaf.models import AllowedEmailDomain, Organisation, OrganisationEmailDomain, RegistrationStatus
+from webcaf.webcaf.utils.registration import submitted_registration_statuses
 from webcaf.webcaf.utils.session import SessionUtil
 
 CONFIRMED_COUNCIL = "registration_confirmed_council_id"
+STATUS_DESTINATIONS: dict[str, str] = {
+    RegistrationStatus.WAITING: "registration-pending",
+    RegistrationStatus.APPROVED: "registration-approved",
+    RegistrationStatus.NOT_APPROVED: "registration-not-approved",
+    RegistrationStatus.COMPLETED: "registration-completed",
+}
 
 
 def matching_councils(email: str) -> list[Organisation]:
@@ -35,8 +41,11 @@ def registration_entry(request: HttpRequest) -> tuple[str, list[Organisation]]:
     if SessionUtil.resolve_current_user_profile(request):
         request.session.pop(CONFIRMED_COUNCIL, None)
         return "my-account", []
-    if has_submitted_registration(request.user):
+    statuses = submitted_registration_statuses(request.user)
+    if statuses:
         request.session.pop(CONFIRMED_COUNCIL, None)
+        if len(statuses) == 1:
+            return STATUS_DESTINATIONS[statuses[0]], []
         return "registration-status", []
 
     matches = matching_councils(request.user.email)

@@ -10,8 +10,8 @@ must use claimant ownership, independently of active council selection.
   Migration 0050 defaults new profiles to pending. Authorised provisioning through
   Django Admin and the existing user management form explicitly creates active
   profiles. A duplicate add leaves a pending profile unchanged and directs the administrator to support.
-* `has_submitted_registration` checks whether the claimant has a registration
-  beyond the draft stage, across councils. It uses the same ownership rules as
+* `submitted_registration_statuses` returns one status per submitted registration
+  across councils, excluding drafts. It uses the same ownership rules as
   `registration_for`, including rejections retained after profile removal.
 * `registration_for` returns the current claimant's status for one council.
   The result omits internal comments and the reviewer. Do not pass raw

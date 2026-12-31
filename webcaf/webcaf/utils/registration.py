@@ -44,9 +44,11 @@ def _claimant_registrations(user: User):
     return _owned(user) | _rejections(user)
 
 
-def has_submitted_registration(user: User) -> bool:
-    """Check for a returning claimant before matching the current email domain."""
-    return _claimant_registrations(user).exclude(status=RegistrationStatus.IN_PROGRESS).exists()
+def submitted_registration_statuses(user: User) -> list[str]:
+    """Keep one status per submission, even when several councils have the same status."""
+    return list(
+        _claimant_registrations(user).exclude(status=RegistrationStatus.IN_PROGRESS).values_list("status", flat=True)
+    )
 
 
 def registration_for(user: User, organisation_id: int):
